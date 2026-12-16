@@ -1,10 +1,63 @@
 <template>
-  <Toolbar class="z-10">
-    <template #center>
-      Motronic Map Finder
-    </template>
-  </Toolbar>
+  <header class="app-header">
+    <div class="brand">
+      <span class="brand-mark">M</span>
+      <div>
+        <strong>Motronic<span class="brand-light"> / Map Finder</span></strong>
+        <p>BMW M42 / M43 · Bosch Motronic 1.x</p>
+      </div>
+    </div>
+    <div class="header-actions">
+      <span class="local-label"><span class="status-dot" /> Local & read-only</span>
+      <input
+        ref="fileInput"
+        class="sr-only"
+        type="file"
+        accept=".bin"
+        aria-label="Select ROM file"
+        @change="openFile"
+      >
+      <UButton
+        color="neutral"
+        variant="outline"
+        :loading="loading"
+        @click="fileInput?.click()"
+      >
+        Open ROM
+      </UButton>
+      <XDF />
+    </div>
+  </header>
+  <div
+    v-if="error || store.loadError"
+    class="load-error"
+    role="alert"
+  >
+    {{ error || store.loadError }}
+  </div>
 </template>
 <script setup lang="ts">
-import Toolbar from "primevue/toolbar";
+import { ref } from "vue";
+import UButton from "@nuxt/ui/components/Button.vue";
+import XDF from "./xdf/Main.vue";
+import { useMainStore } from "@/store";
+const store = useMainStore();
+const fileInput = ref<HTMLInputElement>();
+const loading = ref(false);
+const error = ref("");
+const openFile = async (event: Event) => {
+  const input = event.target as HTMLInputElement;
+  const file = input.files?.[0];
+  if (!file) return;
+  loading.value = true;
+  error.value = "";
+  try {
+    store.loadFile({ name: file.name, buffer: await file.arrayBuffer() });
+  } catch {
+    error.value = "This file could not be read. Please try opening it again.";
+  } finally {
+    loading.value = false;
+    input.value = "";
+  }
+};
 </script>

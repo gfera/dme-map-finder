@@ -1,6 +1,6 @@
 # Pendientes
 
-Estado al 2026-12-15. Lo anterior (bugs de carga, claves duplicadas, rev limiter en `0x0000`, ROMs de 64K,
+Estado al 2026-12-16. Lo anterior (bugs de carga, claves duplicadas, rev limiter en `0x0000`, ROMs de 64K,
 detección de mapas, XDF sin DOM, tests, paquetes) ya está aplicado. Queda esto.
 
 ## Decisiones abiertas
@@ -18,13 +18,15 @@ Necesitan a alguien que conozca la ECU o tenga TunerPro a mano.
 - **Rev limiter de la ROM de 64K.** No se detecta. Ver [formato-rom.md](formato-rom.md#corte-de-rpm).
 - **Un mapa con un solo valor en X.** Se descarta, porque el modelo usa "un valor" para "no hay eje".
 
-## Mejoras posibles
+## Investigación pendiente
 
-- **Orden de la clasificación.** Un mapa cuyos crudos entran en los rangos de avance y de AFR sale siempre como
-  avance.
-- **Aviso cuando el checksum guardado no coincide** con el calculado (hoy se muestran los dos).
-- **Los ejes de las tablas `[AXIS]`** no tienen unidad en la pantalla (`xAxis` aparece vacío).
-- `tailwind.config.cjs` mantiene `mode: "jit"` de la v2, que cambia en la v3.
+- **Confirmar semántica por consumidores del firmware.** Las referencias de código ahora localizan la
+  tabla de punteros y AFM; los nombres, unidades y limitadores todavía tienen reglas heurísticas.
+  Seguir llamadas y usos del resultado antes de afirmar qué representa cada tabla. La ambigüedad
+  entre avance y AFR ya queda como Unknown con valores crudos.
+- **Otros layouts de firmware.** El detector exige las firmas de las cinco ROMs documentadas y todos
+  sus mapas estructuralmente válidos. Para ampliar soporte, agregar muestras y evidencia de sus
+  rutinas de acceso, no aflojar los controles para aceptar una dirección parecida.
 
 ## Actualizaciones descartadas
 
@@ -32,13 +34,11 @@ Se probaron en una copia y no se aplicaron. Todo lo demás está en la última v
 
 | Paquete | Por qué no |
 | --- | --- |
-| **Tailwind 3.4 / 4.3** | Compila, pero con el sistema en modo oscuro se activa `dark:`: la mitad de las columnas de `Map.vue` queda ilegible. Además hay diferencias de espaciado y el CSS casi se duplica. Hay que decidir `darkMode` y revisar el estilo |
 | **TypeScript 6 / 7** | TS 7 rompe `vue-tsc` (`ERR_PACKAGE_PATH_NOT_EXPORTED`). TS 6 funciona con el `tsconfig` actual, pero `vue-tsc` y los demás paquetes no lo requieren |
-| **PrimeVue 4.5** (MIT) | Compila, pero falla en runtime hasta cambiar `:active-index="0"` por un array en `Aside.vue`, y el acordeón y el botón de archivo salen desalineados: hay que portar el tema |
 | **PrimeVue 5** | Licencia comercial, gratuita para individuos, con una clave que se renueva cada año |
 | **ESLint 10, Prettier 3** | ESLint 10 exige `eslint.config.js`, y los plugins actuales (`@typescript-eslint` 5, `@vue/eslint-config-typescript` 11) no lo soportan |
 
-Como la app usa seis componentes de PrimeVue, reemplazarlos por componentes propios es una alternativa real
-a migrar de versión.
+La UI ahora usa Nuxt UI 4 y Tailwind 4 con tema claro explícito. PrimeVue y el tema Wind se retiraron.
 
-La auditoría (`bun audit`) da 1 aviso moderado (`glob`, de herramientas de desarrollo). Eran 125.
+La auditoría previa a la migración de UI daba 1 aviso moderado (`glob`, de herramientas de desarrollo).
+Ese resultado no representa las nuevas dependencias.

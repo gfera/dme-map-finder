@@ -17,7 +17,7 @@ export const analyze = (file: string) => {
   const addresses = getMapTablesAddress(bytes);
   const maps = extractMaps(bytes, addresses);
   const revLimiters = findRevLimiter(buffer);
-  const afm = findAFMMaps(buffer, bytes);
+  const afm = findAFMMaps(buffer);
   return {
     buffer,
     bytes,

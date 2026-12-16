@@ -1,108 +1,178 @@
 <template>
-  <div class="p-4 shadow-md bg-white rounded-md dark:bg-gray-700 text-sm">
-    <div class="w-full relative">
-      <button
-        class="absolute top-0 right-0"
-        @click="close"
+  <article class="map-detail">
+    <div class="map-heading">
+      <div>
+        <div class="map-breadcrumb">
+          CALIBRATION <span>/</span>
+          {{ map.isAxis ? "AXIS TABLE" : "MAP TABLE" }}
+        </div>
+        <h1>{{ map.name }}</h1>
+        <p>
+          <span class="mono">{{ map.dataAddressString }}</span><span>·</span>{{ cols }} × {{ rows }} cells<span>·</span>{{ valueUnit }}
+        </p>
+      </div>
+      <UBadge
+        color="neutral"
+        variant="outline"
       >
-        X
-      </button>
-      <h1 class="text-xl">
-        <b>{{ map.name }}</b>
-      </h1>
-      <div class="text-left">
-        <h4><b>Location:</b> 0x{{ map.address.toString(16) }}</h4>
-        <h4><b>Data Location:</b> 0x{{ map.dataAddress.toString(16) }}</h4>
-        <h4><b>Size:</b> {{ size }}</h4>
-        <h4 v-if="map.xAxis.descriptor">
-          <span><b>xAxis:</b>{{ map.xAxis.descriptor.name }}</span>
-          <span class="ml-1">(0x{{ toHex(map.xAxis.descriptor.value) }})</span>
-        </h4>
-        <h4 v-if="map.yAxis.descriptor">
-          <span><b>yAxis:</b>{{ map.yAxis.descriptor.name }} </span>
-          <span class="ml-1">(0x{{ toHex(map.yAxis.descriptor.value) }})</span>
-        </h4>
+        Read-only
+      </UBadge>
+    </div>
+    <div class="grid-toolbar">
+      <div>
+        <strong>Table values</strong><span>{{
+          showRaw ? "Raw bytes · 0–255" : `Converted · ${valueUnit}`
+        }}</span>
+      </div>
+      <div class="grid-controls">
+        <UButton
+          size="sm"
+          color="neutral"
+          :variant="heatmap ? 'soft' : 'ghost'"
+          :aria-pressed="heatmap"
+          @click="heatmap = !heatmap"
+        >
+          Heatmap
+        </UButton>
+        <div
+          class="value-switch"
+          aria-label="Value format"
+        >
+          <UButton
+            size="sm"
+            :color="!showRaw ? 'primary' : 'neutral'"
+            :variant="!showRaw ? 'solid' : 'ghost'"
+            :aria-pressed="!showRaw"
+            @click="showRaw = false"
+          >
+            Converted
+          </UButton><UButton
+            size="sm"
+            :color="showRaw ? 'primary' : 'neutral'"
+            :variant="showRaw ? 'solid' : 'ghost'"
+            :aria-pressed="showRaw"
+            @click="showRaw = true"
+          >
+            Raw
+          </UButton>
+        </div>
       </div>
     </div>
-    <ScrollPanel class="w-full mt-8 text-sm">
-      <table>
-        <tr
-          v-for="(row, irow) in rows"
-          :key="'r' + irow"
-        >
-          <td
-            v-if="map.yAxis"
-            class="border-r border-gray-100 border-solid px-2 py-1"
+    <div class="axis-caption">
+      <span>X / {{ map.xAxis.label || "Index" }}
+        {{ map.xAxis.descriptor?.unit }}</span><span>Y / {{ map.yAxis.label || "Single row" }}
+        {{ map.yAxis.descriptor?.unit }}</span>
+    </div>
+    <div
+      class="table-scroll"
+      tabindex="0"
+      aria-label="Calibration values, scroll to see all cells"
+    >
+      <table class="calibration-table">
+        <caption class="sr-only">
+          {{
+            map.name
+          }},
+          {{
+            showRaw ? "raw bytes" : "converted values"
+          }}. Columns:
+          {{
+            map.xAxis.label || "index"
+          }}. Rows:
+          {{
+            map.yAxis.label || "single row"
+          }}.
+        </caption>
+        <thead>
+          <tr>
+            <th scope="col">
+              Y / X
+            </th>
+            <th
+              v-for="col in cols"
+              :key="col"
+              scope="col"
+            >
+              {{ map.xAxis.values[col - 1] }}
+            </th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr
+            v-for="row in rows"
+            :key="row"
           >
-            <b>{{ map.yAxis.values[irow] }}{{ map.yAxis.descriptor?.unit }}</b>
-          </td>
-          <td
-            v-for="(col, icol) in cols"
-            :key="'c' + icol"
-            @click="toggleRaw"
-          >
-            {{ getValue(irow, icol, showRaw) }}
-          </td>
-        </tr>
-        <tr>
-          <td />
-          <td
-            v-for="(col, icol) in cols"
-            :key="'x' + icol"
-            class="border-t border-gray-100 border-solid px-2"
-          >
-            <b>{{ map.xAxis.values[icol] }} {{ map.xAxis.descriptor?.unit }}</b>
-          </td>
-        </tr>
+            <th scope="row">
+              {{ map.yAxis.values[row - 1] ?? "—" }}
+            </th>
+            <td
+              v-for="col in cols"
+              :key="col"
+              :style="cellStyle(row - 1, col - 1)"
+            >
+              {{ getValue(row - 1, col - 1) }}
+            </td>
+          </tr>
+        </tbody>
       </table>
-    </ScrollPanel>
-  </div>
+    </div>
+    <div class="grid-legend">
+      <span>{{ rows * cols }} values <span class="footer-divider">/</span>
+        {{ showRaw ? "Raw bytes" : valueUnit }}</span><span
+        v-if="heatmap"
+        class="heat-scale"
+      >{{ range.min }}<i />{{ range.max }}</span>
+    </div>
+    <div class="map-notes">
+      <div>
+        <span class="eyebrow">DATA ADDRESS</span><strong class="mono">{{ map.dataAddressString }}</strong>
+        <p>Location used by the XDF definition.</p>
+      </div>
+      <div>
+        <span class="eyebrow">TABLE ADDRESS</span><strong class="mono">0x{{ map.address.toString(16).padStart(4, "0") }}</strong>
+        <p>Start of the map structure in the ROM.</p>
+      </div>
+      <div>
+        <span class="eyebrow">EXPORT READY</span><strong>TunerPro XDF</strong>
+        <p>Export includes all detected maps and axes.</p>
+      </div>
+    </div>
+  </article>
 </template>
-<script lang="ts" setup>
-import { PropType, computed, ref } from "vue";
-import { AsideMap, EcuMap } from "../models/map";
-
-import { useMainStore } from "@/store";
-import ScrollPanel from "primevue/scrollpanel";
-
-const props = defineProps({
-  map: {
-    type: Object as PropType<EcuMap>,
-    required: true,
-  },
+<script setup lang="ts">
+import { computed, ref } from "vue";
+import UButton from "@nuxt/ui/components/Button.vue";
+import UBadge from "@nuxt/ui/components/Badge.vue";
+import type { EcuMap } from "@/models/map";
+const props = defineProps<{ map: EcuMap }>();
+// Display labels fill gaps in legacy converter metadata without changing XDF formulas.
+const valueUnit = computed(() => {
+  const converter = props.map.converter;
+  if (converter.name === "Ignition") return "°BTDC";
+  if (converter.name === "RPM") return "rpm";
+  if (converter.name === "AFR") return "AFR";
+  return converter.unit === "?" ? "Unknown unit" : converter.unit || "Unitless";
 });
-// Computed: Vue reuses this component when the map changes.
 const rows = computed(() => props.map.yAxis.count);
 const cols = computed(() => props.map.xAxis.count);
-const size = computed(() => `${cols.value}x${rows.value}`);
-
-
 const showRaw = ref(false);
-const toggleRaw = () =>{
-  showRaw.value = !showRaw.value;
-}
-
-const getValue = (row: number, col: number, raw=false) => {
-  const pos = rows.value === 1 ? col : col * rows.value + row;
-  return raw ? props.map.rawValues[pos] : props.map.values[pos];
+const heatmap = ref(true);
+const values = computed(() =>
+  showRaw.value ? props.map.rawValues : props.map.values
+);
+const range = computed(() => ({
+  min: Math.min(...values.value),
+  max: Math.max(...values.value),
+}));
+const getValue = (row: number, col: number) =>
+  values.value[col * rows.value + row];
+const cellStyle = (row: number, col: number) => {
+  if (!heatmap.value) return {};
+  const span = range.value.max - range.value.min;
+  const intensity = span ? (getValue(row, col) - range.value.min) / span : 0.5;
+  return {
+    backgroundColor: `hsl(${175 - intensity * 22} 45% ${96 - intensity * 34}%)`,
+    color: "#123d38",
+  };
 };
-
-const toHex = (value: number) => {
-  const hex = value.toString(16);
-  return hex.length === 1 ? `0${hex}` : hex;
-};
-
-const store = useMainStore();
-const close = ()=>{
-  const sideMap = store.mapGroups.map(mg=>mg.items).flat().find(am=>am.map===props.map) as AsideMap;
-  if(sideMap){
-    store.toggleMap(sideMap)
-  }
-}
-
 </script>
-<style scoped>
-td:nth-child(odd) {
-  background-color: rgb(var(--surface-200));
-}
-</style>

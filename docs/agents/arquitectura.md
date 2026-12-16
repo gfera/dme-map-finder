@@ -3,7 +3,7 @@
 ## Flujo de datos
 
 ```
-Aside.vue (FileUpload en modo custom-upload + auto)
+Header.vue (input de archivo local)
   └─ store.loadFile({ name, buffer })
        ├─ valida el tamaño (32K o 64K) y que haya tabla de punteros; si no, `loadError`
        ├─ findPartNumber, getChecksum, calcChecksum8Bit     utils/map-base.ts
@@ -12,10 +12,10 @@ Aside.vue (FileUpload en modo custom-upload + auto)
        │    ├─ EcuMap.detect(dirección, bytes, espacio)     models/map.ts
        │    └─ si createAxisMaps: EcuMap.fromAxis por cada eje, antes que el mapa
        ├─ findRevLimiter(buffer)                            utils/rev-limiter.ts
-       ├─ findAFMMaps(buffer, bytes)                        utils/afm.ts
+       ├─ findAFMMaps(buffer)                        utils/afm.ts
        └─ reparte los mapas en mapGroups según su category
 
-AsideList.vue ─ toggleMap ─→ store.openedMaps ─→ Main.vue ─→ Map.vue (tabla)
+Aside.vue ─ select ─→ Main.vue ─ toggleMap ─→ store.openedMaps ─→ Map.vue (tabla activa)
 xdf/Main.vue ─→ buildXdf(maps, groups, romSize) ─→ texto XML ─→ downloadFile
 ```
 
@@ -34,15 +34,19 @@ El constructor es privado. Hay tres fábricas:
 `detect` devuelve un mapa con `isValid === false` si no encuentra una estructura creíble. `MapAxis.none()`
 (dirección −1, un valor, sin descriptor) representa "no hay eje Y".
 
-### Cómo se leen los ejes (`findAxes` en `models/map.ts`)
+### Cómo se leen los ejes (`readMapLayout` en `utils/map-structure.ts`)
 
-1. El eje X necesita entre 2 y 32 valores.
-2. Si `span` coincide con el tamaño de un mapa de una dimensión (`2 + 2n`), es uno. Si coincide con el de
-   dos (`4 + n + m + n·m`), es de dos. En ambos casos **no importa** que los descriptores sean conocidos.
-3. Si no coincide (el último mapa, o un puntero inconsistente), el descriptor X tiene que ser conocido, y el Y
-   sólo se acepta si es conocido y cabe en `span`.
+La búsqueda de tabla y `EcuMap.detect` comparten el mismo validador. Comprueba direcciones, datos
+completos, ejes de 2–32 valores y suma de deltas entre 1 y 256 (permite deltas cero internos).
 
-Las dos dimensiones nunca coinciden a la vez: el tamaño de dos dimensiones siempre es mayor.
+1. Un `span` finito exige encaje exacto de una dimensión (`2 + 2n`) o dos (`4 + n + m + n·m`),
+   sin exigir descriptores conocidos. Cualquier otro tamaño se rechaza.
+2. Sólo con `Infinity` se permite la heurística terminal de descriptores conocidos y datos completos.
+3. `structureEvidence` registra `exact-span` o `terminal-descriptors`. No certifica el significado.
+
+`findPointerTables` obtiene candidatos de las instrucciones que cargan su dirección y valida todos
+los destinos. `getMapTablesAddress` sólo acepta una tabla inequívoca. Ver las firmas y límites de
+soporte en [formato-rom.md](formato-rom.md#tabla-de-punteros).
 
 ## Clasificación
 
@@ -50,7 +54,7 @@ Las dos dimensiones nunca coinciden a la vez: el tamaño de dos dimensiones siem
 
 | # | Condición | Resultado |
 | --- | --- | --- |
-| 1 | X ≥ 16 valores, sin Y, y no es una linealización de sensor | `Advance WOT` o `Fuel WOT` si encaja el rango; si no, `Unknown`. Exporta el eje |
+| 1 | X = RPM de ≥ 16 valores, sin Y | `Advance WOT` o `Fuel WOT` si encaja el rango; si no, `Unknown`. Exporta el eje |
 | 2 | RPM × carga, X de 12 a 16, Y de 6 a 16, máximo crudo < 250 | `Advance` o `Fuel` si encaja el rango; si no, `Unknown`. `Low` si la carga mínima es < 3 ms, si no `High`. Exporta ambos ejes |
 | 3 | X = CTS de 4 valores, crudos entre 60 y 150 | `Idle speed` |
 | 4 | RPM × IAT con rango de AFR | `Fuel Enrichment vs IAT` |
@@ -58,8 +62,12 @@ Las dos dimensiones nunca coinciden a la vez: el tamaño de dos dimensiones siem
 | 6 | El nombre del descriptor contiene "linearization" o "constant" | categoría Sensors |
 | – | Ninguna | `Unknown`, con nombre `12x7 RPM vs Load` o `4x1 Unknown 0x9d` |
 
-Los rangos son −6 a 60 °BTDC para avance y 8 a 25 para AFR, con más de 2 valores. **El avance se
-evalúa primero:** un mapa con todos los crudos entre 76 y 109 cumple los dos rangos y siempre sale como avance.
+Los rangos son −6 a 60 °BTDC para avance y 8 a 25 para AFR, con más de 2 valores. Si un candidato WOT o RPM × carga cumple ambos rangos, conserva nombre estructural, categoría
+Unknown y conversión cruda; `classificationAmbiguous` es `true`. No se elige avance por orden.
+La forma y un rango exclusivo siguen siendo heurísticos: no prueban la función del mapa.
+
+`scripts/analyze-rom.ts` permite auditar referencias y evidencia sin UI. Los mapas derivados de ejes
+y los creados con `fromValues` no reciben evidencia de estructura de punteros (`structureEvidence = null`).
 
 Los ejes heredan la categoría del mapa padre. Por eso el grupo "Map Axis" siempre queda vacío y el panel
 lo oculta, pero en el XDF cada tabla de eje figura también en esa categoría.
@@ -75,12 +83,16 @@ Un solo store, `useMainStore`.
 
 ## UI
 
-- `Aside.vue`: carga del archivo, datos de la ROM, botón de XDF y acordeón de grupos (sólo los que tienen
-  mapas). El `input[type=file]` existe siempre; el botón dice "Open Rom" aunque haya una ROM cargada.
-- `Map.vue`: hacer clic en cualquier celda alterna toda la tabla entre valores convertidos y crudos.
-  `rows`, `cols` y `size` son `computed`: Vue reutiliza el componente cuando cambia el mapa.
-- `useResizer.ts`: ancho del panel lateral, arrastrando el borde derecho. El máximo lo pone `max-w-xl`.
-- `main.ts` ya no filtra avisos de Vue: si un componente no está importado, aparece en la consola.
+- `Header.vue`: identidad de la app, input local de ROM y exportación XDF. Lee con `File.arrayBuffer()`;
+  no sube archivos. Reinicia el input para poder abrir el mismo archivo otra vez. Muestra errores de lectura y validación.
+- `Aside.vue`: búsqueda por nombre/dirección y filtro por categoría. Emite el `AsideMap` original del store.
+  Ambos filtros se reinician al cargar otra ROM.
+- `Main.vue`: resumen de ROM, estado de checksum y pestañas cerrables. Guarda sólo la dirección activa;
+  abrir un mapa ya abierto enfoca su pestaña. Cerrar busca el objeto original por identidad.
+- `Map.vue`: tabla por columnas, encabezados fijos, heatmap opcional y botones Converted/Raw explícitos.
+  Los ejes siempre muestran valores convertidos. Las etiquetas de pantalla completan metadatos heredados
+  de ignition (°BTDC), RPM (rpm) y AFR, sin cambiar las ecuaciones ni los metadatos XDF.
+- En pantallas de hasta 700px la biblioteca se apila sobre el inspector; la tabla conserva scroll horizontal.
 
 ## Exportación XDF
 
@@ -102,12 +114,12 @@ lo acepte.
 
 ## Estilos
 
-- PrimeVue 3 en modo `unstyled`, con clases de Tailwind provistas por `themes/wind` (`pt` en `main.ts`).
-  `themes/wind/index.js` sólo importa los componentes que se usan: Accordion, Button, FileUpload, Message,
-  Ripple, ScrollPanel y Toolbar. Si empezás a usar otro, agregalo ahí y en esa carpeta.
-- Tailwind 2.2.19 con JIT. Lee `purge`; `content` es de la v3. `postcss.config.cjs` le indica el archivo
-  de configuración, que es `.cjs`.
-- `primary-*` y `surface-*` salen de las variables de `themes/variables.css`.
+- Nuxt UI 4 con plugins de Vite y Vue; componentes importados explícitamente desde `@nuxt/ui/components`.
+- `router`, `autoImport`, `components` y `colorMode` desactivados. No requiere Nuxt ni vue-router.
+- Tailwind 4 y Nuxt UI se importan en `src/themes/index.css`, junto al tema claro y estilos de la grilla.
+- `experimental.componentDetection` genera estilos sólo para componentes usados. Reiniciar Vite al incorporar otros.
+- Colores teal/slate en el plugin. No hay tema Wind ni configuraciones Tailwind/PostCSS heredadas.
+- Los aliases `#build/ui` del tsconfig apuntan al tema generado en `node_modules/.nuxt-ui`.
 
 ## Build y despliegue
 
@@ -115,3 +127,10 @@ lo acepte.
 - Los archivos de configuración son `.mts` y `.cjs`, porque `package.json` no declara `"type": "module"`.
 - `deploy.sh` compila, commitea dentro de `dist/` y hace `push --force` a `gh-pages`. `dist/` tiene su
   propio `.git`, ajeno a este repo.
+
+## Migración de UI (2026-12-16)
+
+La sustitución de PrimeVue/Tailwind 2 no cambia `store`, `models` ni `utils`. Se preservan las ROMs,
+los valores y el exportador. `bun.lock` cambia intencionalmente con las dependencias de UI.
+Para revertir, restaurar juntos componentes, estilos, configuración, package.json y bun.lock desde
+la revisión previa, y ejecutar `bun install --frozen-lockfile`. No hay datos persistentes que migrar.

@@ -1,25 +1,8 @@
 <template>
-  <Header />
-  <Main />
+  <UApp><Header /><Main /></UApp>
 </template>
-<script lang="ts" setup>
+<script setup lang="ts">
+import UApp from "@nuxt/ui/components/App.vue";
 import Header from "./components/Header.vue";
 import Main from "./components/Main.vue";
 </script>
-
-<style>
-#app {
-  /* font-family: monospace; */
-  -webkit-font-smoothing: antialiased;
-  -moz-osx-font-smoothing: grayscale;
-  text-align: center;
-  display: flex;
-  flex-direction: column;
-}
-body,
-html,
-#app {
-  width: 100%;
-  height: 100%;
-}
-</style>

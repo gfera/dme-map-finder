@@ -46,7 +46,7 @@ export const useMainStore = defineStore("main", () => {
     const bytes = Array.from(buffer8Bit);
     const found = getMapTablesAddress(bytes);
     if (found.length === 0) {
-      loadError.value = `${payload.name}: no map table found. Is this a Motronic 1.x ROM?`;
+      loadError.value = `${payload.name}: no map table could be validated unambiguously. The ROM may be damaged or use an unsupported Motronic layout.`;
       return false;
     }
 
@@ -64,7 +64,7 @@ export const useMainStore = defineStore("main", () => {
 
     const all = extractMaps(bytes, found);
     all.push(...findRevLimiter(buffer8Bit));
-    all.push(...findAFMMaps(buffer8Bit, bytes));
+    all.push(...findAFMMaps(buffer8Bit));
     maps.value = all;
     openedMaps.value = [];
     mapGroups.value.forEach((group) => {

@@ -1,100 +1,124 @@
 <template>
   <aside
-    ref="asideRef"
-    class="relative w-full max-w-xl flex-shrink-0 h-full shadow-2xl text-left flex flex-col bg-white dark:bg-gray-700 select-none"
-    style="width: auto"
+    class="map-sidebar"
+    aria-label="Map browser"
   >
-    <div class="p-4 flex-shrink">
-      <FileUpload
-        mode="basic"
-        custom-upload
-        auto
-        :max-file-size="1000000"
-        choose-label="Open Rom"
-        @uploader="fileSelect"
-      />
-      <p
-        v-if="loadError"
-        class="mt-2 text-sm text-red-600"
-        role="alert"
+    <div class="sidebar-heading">
+      <span class="eyebrow">LIBRARY</span><UBadge
+        color="neutral"
+        variant="soft"
       >
-        {{ loadError }}
-      </p>
-
-      <template v-if="loadedBin">
-        <h3><b>File:</b> {{ fileName }}</h3>
-        <h3><b>Potential maps found:</b> {{ maps.length }}</h3>
-        <h3><b>ECU:</b> {{ ecuNumber || "unknown" }}</h3>
-        <h3><b>Checksum:</b> {{ checksumNew }}</h3>
-        <h3><b>Current Checksum:</b> {{ checksumCurrent }}</h3>
-        <XDF />
-      </template>
+        {{ store.maps.length }}
+      </UBadge>
     </div>
-    <h3 class="px-4 mb-0">
-      <b>Maps</b>
-    </h3>
-
-    <ScrollPanel class="flex-grow w-full overflow-hidden">
-      <Accordion
-        :active-index="0"
-        multiple
-        class="overflow-hidden"
-      >
-        <AccordionTab
-          v-for="group in groups"
-          :key="group.name"
-          :header="group.name"
-        >
-          <AsideList :group="group" />
-        </AccordionTab>
-      </Accordion>
-    </ScrollPanel>
-    <div
-      ref="resizeHandler"
-      class="absolute top-0 -right-1 w-2 h-full hover:bg-gray-400 z-10"
-      style="cursor: col-resize; touch-action: none"
+    <h2>Calibration maps</h2>
+    <UInput
+      v-model="search"
+      class="search-input"
+      placeholder="Search name or address…"
+      aria-label="Search maps"
     />
+    <label
+      class="filter-label"
+      for="category"
+    >Category</label>
+    <select
+      id="category"
+      v-model="category"
+      class="category-select"
+    >
+      <option value="">
+        All categories
+      </option>
+      <option
+        v-for="group in availableGroups"
+        :key="group.name"
+        :value="group.name"
+      >
+        {{ group.name }}
+      </option>
+    </select>
+    <div class="map-list">
+      <section
+        v-for="group in groups"
+        :key="group.name"
+        class="map-group"
+      >
+        <h3>
+          {{ group.name }} <span>{{ group.items.length }}</span>
+        </h3>
+        <button
+          v-for="item in group.items"
+          :key="item.map.dataAddress"
+          class="map-link"
+          :class="{
+            active: activeAddress === item.map.dataAddress,
+            'axis-link': item.map.isAxis,
+          }"
+          :aria-pressed="activeAddress === item.map.dataAddress"
+          @click="$emit('select', item)"
+        >
+          <span>{{ item.map.name }}</span><small>{{ item.map.dataAddressString }}
+            <span
+              v-if="item.opened"
+              aria-label="Open"
+            >•</span></small>
+        </button>
+      </section>
+      <p
+        v-if="!groups.length"
+        class="sidebar-empty"
+      >
+        {{
+          store.loadedBin
+            ? "No maps match your filters."
+            : "Open a ROM to explore its maps."
+        }}
+      </p>
+    </div>
+    <div class="sidebar-footer">
+      <span class="status-dot" />
+      {{
+        store.loadedBin ? `${filteredCount} maps in view` : "Waiting for a ROM"
+      }}
+    </div>
   </aside>
 </template>
-<script lang="ts" setup>
-import { computed, ref } from "vue";
-
-import { useMainStore } from "../store";
-
-import AsideList from "./AsideList.vue";
-import XDF from "@/components/xdf/Main.vue";
-import Accordion from "primevue/accordion";
-import AccordionTab from "primevue/accordiontab";
-import FileUpload, { FileUploadUploaderEvent } from "primevue/fileupload";
-import { useResizer } from "@/composables/useResizer";
-import ScrollPanel from "primevue/scrollpanel";
-
-// Aside size
-const asideRef = ref<HTMLElement>();
-const resizeHandler = ref<HTMLElement>();
-useResizer(asideRef, resizeHandler);
-
+<script setup lang="ts">
+import { computed, ref, watch } from "vue";
+import UInput from "@nuxt/ui/components/Input.vue";
+import UBadge from "@nuxt/ui/components/Badge.vue";
+import { useMainStore } from "@/store";
+import type { AsideMap } from "@/models/map";
+defineProps<{ activeAddress?: number }>();
+defineEmits<{ select: [item: AsideMap] }>();
 const store = useMainStore();
-
-// File opening
-const fileSelect = (event: FileUploadUploaderEvent) => {
-  const file = [event.files].flat()[0];
-  if (!file) return;
-  file.arrayBuffer().then((buffer) => {
-    store.loadFile({ name: file.name, buffer });
-  });
-};
-
-// BIN data
-const loadedBin = computed(() => store.loadedBin);
-const loadError = computed(() => store.loadError);
-const fileName = computed(() => store.fileName);
-const ecuNumber = computed(() => store.ecuNumber);
-const checksumCurrent = computed(() => store.checksumCurrent);
-const checksumNew = computed(() => store.checksumNew);
-
-// Maps
-const maps = computed(() => store.maps);
-// Groups without maps would be empty accordion tabs.
-const groups = computed(() => store.mapGroups.filter((g) => g.items.length > 0));
+const search = ref("");
+const category = ref("");
+watch(
+  () => store.loadedBin,
+  () => {
+    search.value = "";
+    category.value = "";
+  }
+);
+const availableGroups = computed(() =>
+  store.mapGroups.filter((group) => group.items.length)
+);
+const groups = computed(() =>
+  availableGroups.value
+    .filter((group) => !category.value || group.name === category.value)
+    .map((group) => ({
+      name: group.name,
+      items: group.items.filter(({ map }) =>
+        `${map.name} ${map.dataAddressString}`
+          .toLowerCase()
+          .includes(search.value.trim().toLowerCase())
+      ),
+    }))
+    .filter((group) => group.items.length)
+);
+const filteredCount = computed(() =>
+  groups.value.reduce((total, group) => total + group.items.length, 0)
+);
 </script>

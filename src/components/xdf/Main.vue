@@ -1,22 +1,17 @@
 <template>
-  <Button
-    v-if="maps.length > 0"
-    class="mt-4 w-full"
+  <UButton
+    :disabled="!store.loadedBin"
     @click="generateXDF"
   >
-    Download XDF
-  </Button>
+    Export XDF <span aria-hidden="true">↗</span>
+  </UButton>
 </template>
 <script setup lang="ts">
-import { computed } from "vue";
-import Button from "primevue/button";
+import UButton from "@nuxt/ui/components/Button.vue";
 import { useMainStore } from "@/store";
 import { buildXdf } from "@/utils/xdf";
 import { downloadFile } from "@/utils/download";
-
 const store = useMainStore();
-const maps = computed(() => store.maps);
-
 const generateXDF = () => {
   const bin = store.loadedBin;
   if (!bin) return;

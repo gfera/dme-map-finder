@@ -1,5 +1,6 @@
 import { EcuMap, MapCategories, MapGroup } from "../models/map";
 import { findPattern } from "./misc";
+import { readMapLayout } from "./map-structure";
 
 /** The ROM sizes we understand. */
 export const ROM_SIZE_32K = 0x8000;
@@ -7,54 +8,85 @@ export const ROM_SIZE_64K = 0x10000;
 export const isSupportedSize = (size: number) =>
   size === ROM_SIZE_32K || size === ROM_SIZE_64K;
 
-// The pointer table (one 16 bit address per map) starts somewhere around here.
-// Its exact position depends on the ROM, so we look for it. See docs/agents/formato-rom.md.
-const POINTER_TABLE_REFERENCE = 0x45d0;
-// Pointers lead to maps, which live between these addresses.
-const MAPS_MIN = 0x4700;
-const MAPS_MAX = 0x8000;
-// Words that are not pointers we tolerate inside the table before deciding it is over.
-const POINTER_TABLE_GAP = 4;
-
 const word = (bytes: ArrayLike<number>, position: number) =>
   (bytes[position] << 8) | bytes[position + 1];
 
-/** Start and end (exclusive) of the pointer table. `start === end` when there is none. */
-export const findPointerTable = (bytes: ArrayLike<number>) => {
-  const isPointer = (position: number) => {
-    const value = word(bytes, position);
-    return value >= MAPS_MIN && value < MAPS_MAX;
-  };
-  const limit = Math.min(bytes.length - 1, MAPS_MIN);
+export interface PointerTable {
+  start: number;
+  end: number;
+  addresses: number[];
+  references: number[];
+}
 
-  let start = POINTER_TABLE_REFERENCE;
-  while (start < limit && !isPointer(start)) start += 2;
-  if (start >= limit) return { start: 0, end: 0 };
-  while (start >= 2 && isPointer(start - 2)) start -= 2;
-
-  let end = start;
-  for (let p = start, gap = 0; gap <= POINTER_TABLE_GAP; p += 2) {
-    if (p + 1 >= bytes.length) break;
-    if (isPointer(p)) {
-      end = p + 2;
-      gap = 0;
-    } else {
-      gap++;
+/**
+ * The supported firmwares initialize their map lookup with these 8051 instructions:
+ * MOV 73h,#tableHi; MOV 74h,#tableLo; MOV 75h,#40h; MOV 76h,#00h; RET.
+ * Decode the embedded address, then independently validate every target. This is a
+ * firmware-family signature, not a general 8051 disassembler or proof of execution.
+ */
+export const findPointerTables = (bytes: ArrayLike<number>): PointerTable[] => {
+  const tables = new Map<number, PointerTable>();
+  for (let p = 0; p + 13 <= bytes.length; p++) {
+    if (
+      bytes[p] !== 0x75 ||
+      bytes[p + 1] !== 0x73 ||
+      bytes[p + 3] !== 0x75 ||
+      bytes[p + 4] !== 0x74 ||
+      bytes[p + 6] !== 0x75 ||
+      bytes[p + 7] !== 0x75 ||
+      bytes[p + 8] !== 0x40 ||
+      bytes[p + 9] !== 0x75 ||
+      bytes[p + 10] !== 0x76 ||
+      bytes[p + 11] !== 0 ||
+      bytes[p + 12] !== 0x22
+    )
+      continue;
+    const start = (bytes[p + 2] << 8) | bytes[p + 5];
+    const targets = new Set<number>();
+    let end = start;
+    // All five tables are contiguous and end in FFFF. Do not bridge arbitrary data.
+    while (end + 1 < bytes.length && word(bytes, end) !== 0xffff) {
+      const target = word(bytes, end);
+      if (target <= end + 1 || target >= bytes.length) break;
+      targets.add(target);
+      end += 2;
     }
+    if (end + 1 >= bytes.length || word(bytes, end) !== 0xffff) continue;
+    const addresses = [...targets].sort((a, b) => a - b);
+    // At least one exact span is needed in addition to the terminal-map heuristic.
+    if (addresses.length < 2 || addresses[0] < end + 2) continue;
+    if (p < end + 2 && p + 13 > start) continue;
+    if (
+      !addresses.every((address, i) => {
+        const layout = readMapLayout(
+          bytes,
+          address,
+          i + 1 < addresses.length ? addresses[i + 1] - address : Infinity
+        );
+        // Instruction-shaped bytes inside the proposed data are not a reference.
+        return layout && (p + 13 <= address || p >= address + layout.size);
+      })
+    )
+      continue;
+    const existing = tables.get(start);
+    if (existing) existing.references.push(p);
+    else tables.set(start, { start, end, addresses, references: [p] });
   }
-  return { start, end };
+  return [...tables.values()];
 };
 
-/** Address of every map, sorted and without repeats. */
+/** Refuse competing valid tables rather than silently selecting the first one. */
+export const findPointerTable = (bytes: ArrayLike<number>) => {
+  const tables = findPointerTables(bytes);
+  return tables.length === 1
+    ? { start: tables[0].start, end: tables[0].end }
+    : { start: 0, end: 0 };
+};
+
+/** Addresses sorted and deduplicated, only from an unambiguous validated table. */
 export const getMapTablesAddress = (bytes: ArrayLike<number>) => {
-  const { start, end } = findPointerTable(bytes);
-  const addresses = new Set<number>();
-  for (let p = start; p < end; p += 2) {
-    const address = word(bytes, p);
-    // A pointer into the table itself is not a map.
-    if (address >= end && address < MAPS_MAX) addresses.add(address);
-  }
-  return [...addresses].sort((a, b) => a - b);
+  const tables = findPointerTables(bytes);
+  return tables.length === 1 ? tables[0].addresses : [];
 };
 
 export const extractMaps = (bytes: number[], addresses: number[]) => {

@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { createPinia, setActivePinia } from "pinia";
 import { useMainStore } from "../src/store";
 import { readRom, ROMS } from "./rom";
+import { findPointerTables } from "../src/utils/map-base";
 
 const load = (store: ReturnType<typeof useMainStore>, file: string) => {
   const { buffer } = readRom(file);
@@ -71,5 +72,20 @@ describe("main store", () => {
     );
     expect(store.loadError).toContain("no map table");
     expect(store.loadedBin).toBeNull();
+  });
+
+  it("preserves the loaded ROM when structural validation fails", () => {
+    const store = useMainStore();
+    load(store, "bertone.bin");
+    const previous = store.maps;
+    const { buffer } = readRom("bertone.bin");
+    const table = findPointerTables(buffer)[0];
+    buffer[table.addresses[20] + 1] = 0;
+    expect(
+      store.loadFile({ name: "damaged.bin", buffer: buffer.slice().buffer })
+    ).toBe(false);
+    expect(store.maps).toBe(previous);
+    expect(store.fileName).toBe("bertone.bin");
+    expect(store.loadError).toContain("validated unambiguously");
   });
 });

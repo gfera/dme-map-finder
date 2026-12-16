@@ -24,20 +24,32 @@ de memoria de la CPU.
 
 ## Tabla de punteros
 
-Lista de direcciones de 16 bits, una por mapa. Es lo que permite encontrarlos. **Su posición cambia
-en cada ROM**, así que `findPointerTable` la busca: parte de `0x45D0`, retrocede mientras haya
-punteros y avanza hasta cuatro palabras que no lo sean. Un puntero es un valor entre `0x4700` y `0x7FFF`.
+Lista de direcciones de 16 bits, una por mapa. Su posición cambia en cada ROM. Ahora se obtiene de
+una secuencia de instrucciones 8051 presente en las cinco muestras:
 
-| ROM | Inicio | Fin (exclusivo) | Punteros únicos |
-| --- | --- | --- | --- |
-| `318i_175_soft1267356378.bin` | `0x45C0` | `0x46EC` | 145 |
-| `bertone.bin` | `0x45D0` | `0x471A` | 159 |
-| `m42b18_070.bin` | `0x4600` | `0x475C` | 168 |
-| `m43b18_661.bin` | `0x4510` | `0x46BE` | 210 |
-| `m43b18_982.bin` | `0x4590` | `0x46F8` | 174 |
+```
+75 73 HH 75 74 LL 75 75 40 75 76 00 22
+MOV 73h,#HH; MOV 74h,#LL; MOV 75h,#40h; MOV 76h,#00h; RET
+```
 
-Los límites son estimados. Si aparece una ROM cuya tabla no se detecta bien, el síntoma es que
-`tests/maps.test.ts` ("sizes every map to exactly the space up to the next one") falla.
+`HH:LL` es el inicio de la tabla. No se busca cerca de una dirección fija. Después se exige una
+lista contigua terminada en `FFFF`, con al menos dos destinos únicos dentro del archivo y posteriores
+a la tabla. Cada destino salvo el último debe tener estructura y tamaño exactos hasta el siguiente;
+el último exige descriptores conocidos y datos completos. Si hay cero o varias tablas válidas, se
+rechaza la carga. Referencias repetidas a la misma tabla se agrupan.
+
+| ROM | Instrucciones de inicio | Tabla [inicio, fin) | Punteros únicos | Helper AFM → datos |
+| --- | --- | --- | --- | --- |
+| `318i_175_soft1267356378.bin` | `0x7930` | `0x45C0`–`0x46EC` | 145 | `0x7921` → `0x4700` |
+| `bertone.bin` | `0x7B9D` | `0x45D0`–`0x471A` | 159 | `0x7B8E` → `0x4720` |
+| `m42b18_070.bin` | `0x7679` | `0x4600`–`0x475C` | 168 | `0x766A` → `0x4770` |
+| `m43b18_661.bin` | `0x8CB2` | `0x4510`–`0x46BE` | 210 | `0x8C9F` → `0x4700` |
+| `m43b18_982.bin` | `0x76F9` | `0x4590`–`0x46F8` | 174 | `0x76EA` → `0x4700` |
+
+Es una firma de esta familia de firmware, **no un desensamblador que pruebe ejecución**. Un firmware
+con otros registros o rutina de acceso se rechaza hasta documentar su formato. Las pruebas de
+reubicación cubren tablas impares y mapas por encima de `0x8000`; no significan que cualquier ROM
+8051 esté soportada. Un mapa dañado invalida la tabla completa: no se exporta una interpretación parcial.
 
 ## Estructura de un mapa
 
@@ -72,7 +84,7 @@ La lista está en `src/utils/map-descriptors.ts`. Los que usa la clasificación 
 carga (ms), `0x38` CTS (temperatura de refrigerante), `0x37` IAT (temperatura de aire) y `0x36`
 voltaje.
 
-**La estructura alcanza para detectar un mapa; el descriptor sólo hace falta para ponerle nombre.** En las
+**La estructura valida los límites de un candidato referenciado; no demuestra su función. El descriptor ayuda a ponerle nombre.** En las
 5 ROMs, los 851 punteros (sin contar el último de cada tabla) llevan a un mapa con encaje exacto, esté o
 no su descriptor en la lista. Por eso la app acepta mapas con descriptor desconocido cuando encajan, y
 los titula `4x1 Unknown 0x9d`. Sólo el último mapa de la tabla, que no tiene con qué compararse, exige un
@@ -90,6 +102,11 @@ Falta identificar estos, los más repetidos:
 | X | `0x33`, `0x35` | en `m43b18_661` (`0x581C`, `0x56FC`) |
 | Y | `0x32` | 5x5, en `318i_175` (`0x57B6`) |
 
+Se exige que los ejes y datos estén completos y que la suma de deltas esté entre 1 y 256. Los deltas
+cero internos se permiten: aparecen en `318i_175` en `0x5746` y `0x5792`. Un `span` finito que no
+coincida exactamente se rechaza aunque el descriptor sea conocido. El último mapa conserva evidencia
+más débil (`terminal-descriptors`), frente a `exact-span` en los demás.
+
 Un eje de un solo valor no se admite: el modelo usa "1 valor" para decir "no hay eje".
 
 ### Conversiones
@@ -102,7 +119,10 @@ pantalla. **Ninguna de las dos está verificada contra un sensor:** ver [mejoras
 
 ## Corte de RPM
 
-Se busca el patrón `FF FF 02 01 01`, que aparece dos veces. El byte en `+7` es el valor y el de `+8`
+Sólo para ROMs de 32K se buscan **todas** las apariciones de `FF FF 02 01 01`. Se exige exactamente
+un par de candidatos con datos completos y RPM plausibles; hits inválidos tempranos no ocultan los
+posteriores. Cero, uno o más de dos candidatos válidos dejan el limitador sin detectar. Es todavía una
+heurística, no una identificación por uso en código. El byte en `+7` es el valor y el de `+8`
 el exponente: `RPM = 7.500.000 / (valor · 2^exponente)`. El XDF usa la misma ecuación, con el exponente ya
 calculado (`7500000/(X*8)`).
 
@@ -114,13 +134,18 @@ calculado (`7500000/(X*8)`).
 | `m43b18_982` | `44 3C 97 03` | 6209 |
 | `m43b18_661` (64K) | `04 18 07 04 44 97 A2` | no se detecta |
 
-En la de 64K el formato es otro y el cálculo da 66964. Como ese valor es imposible, se descarta todo
-resultado fuera de 1000–12000 RPM y la ROM queda sin limitadores. El `97` en `+10` es el mismo valor que
+En la de 64K el formato es otro y el cálculo da 66964. Además del filtro de 1000–12000 RPM, ahora se rechaza explícitamente ese layout: ni siquiera una
+coincidencia accidental con RPM plausibles debe activar la interpretación de 32K. El `97` en `+10` es el mismo valor que
 usa la `m43b18_982`, lo que sugiere que el limitador está ahí. Sin confirmar.
 
 ## AFM (caudalímetro)
 
-Se busca la primera aparición de `00 01 02` y se retroceden 13 bytes. Ahí hay tres tablas seguidas:
+Se decodifican helpers `90 HH LL 22` (`MOV DPTR,#dirección; RET`) y se valida el bloque de 48 bytes
+referenciado. El helper debe estar fuera del bloque. Ya no se usa la primera aparición de `00 01 02`.
+Mantisas y muestras finas deben estar normalizadas (128–255); la curva reconstruida de 256 muestras
+ha de crecer estrictamente, con saltos de como máximo 10%, también entre segmentos. En las muestras
+el paso es aproximadamente 1.8%; 10% es una tolerancia conservadora, no una constante física verificada.
+Se exige un único bloque válido; si hay varios, no se elige arbitrariamente. Ahí hay tres tablas seguidas:
 
 | Nombre en la app | Bytes | Contenido (inferido) |
 | --- | --- | --- |
@@ -142,3 +167,26 @@ Los valores de referencia de las 5 ROMs (part number, checksum, tabla de puntero
 de RPM) están en `tests/rom.ts` y los comprueba `bun run test`. Eran otros antes de la corrección de la
 detección: con el código viejo, `m43b18_661` daba 155 mapas, sin part number y con 123 mapas bien leídos.
 Hoy da 247.
+
+## Auditoría reproducible de detección (2026-12-16)
+
+```
+bun scripts/analyze-rom.ts tests/fixtures/*.bin
+```
+
+Emite un objeto JSON por archivo: referencias de firmware, límites de tabla, cantidad de encajes
+exactos, mapas terminales, AFM, limitadores y evidencia por mapa. Sale con error si el tamaño no se
+soporta o no hay una tabla inequívoca. No modifica el archivo.
+
+La investigación comparó 856 mapas base (851 con límite siguiente, 5 terminales), 212 tablas de ejes,
+15 tablas AFM y 8 limitadores: 1091 resultados. Las direcciones, nombres, categorías, ejes y valores
+coinciden con la línea base anterior. Los cambios corrigen falsos positivos en entradas adversarias,
+no aumentan artificialmente el número de mapas de las muestras. `tests/detection.test.ts` cubre
+reubicación, ambigüedad, truncamiento, deltas inválidos, patrones señuelo y ruido determinista.
+
+No se puede deducir el significado de cada mapa sólo por su forma o rango. La explicación de
+[lectura de mapas del DME 951](https://jhnbyrn.github.io/951-KLR-PAGES/dme_map_info.html) describe cómo
+seguir el uso del resultado para identificar su función; sus direcciones RAM y conversiones no se
+trasladan a BMW. La [investigación directa de M1.7](https://www.r3vlimited.com/board/forum/e30-technical-forums/engine-drivetrain/alternative-tuning-w-a-r-megasquirt-etc/375887-documentary-motronic-1-7-diy-reverse-engineering/page6?view=stream)
+identifica el SAB80C515 y diferencias entre variantes. Aquí se decodifican firmas de instrucciones;
+falta seguir las llamadas, interpolación y consumidores para confirmar etiquetas y conversiones.

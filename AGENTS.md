@@ -1,6 +1,6 @@
 # DME Map Finder: guía para agentes
 
-SPA sin backend (Vue 3, Vite, Pinia, PrimeVue 3, Tailwind 2). **El runtime y gestor de paquetes es bun, y sólo bun.** Abre el volcado de ROM (`.bin`) de una
+SPA sin backend (Vue 3, Vite, Pinia, Nuxt UI 4, Tailwind 4). **El runtime y gestor de paquetes es bun, y sólo bun.** Abre el volcado de ROM (`.bin`) de una
 centralita Bosch Motronic 1.x de BMW (motores M42/M43), localiza sus tablas de calibración
 ("mapas"), las clasifica (avance, inyección, ralentí, AFM, corte de RPM), las muestra y exporta una
 definición XDF para TunerPro. No modifica la ROM.
@@ -38,7 +38,7 @@ src/models/map.ts   EcuMap y MapAxis: decodifican y clasifican cada mapa
 scripts/            only-bun.ts: guarda del preinstall
 src/store/index.ts  store de Pinia: valida y carga la ROM, reparte los mapas en grupos
 src/components/     UI
-src/themes/wind/    tema de PrimeVue 3 (sólo los 7 componentes que se usan)
+src/themes/index.css tema claro, estilos de la interfaz y Tailwind 4
 tests/              Vitest; tests/fixtures/*.bin son las ROMs de ejemplo
 checksum.txt        origen del algoritmo de checksum de 32K
 ```
@@ -59,8 +59,8 @@ checksum.txt        origen del algoritmo de checksum de 32K
    que usa la detección y la que comprueba `tests/maps.test.ts`.
 7. **La selección compara por identidad.** `toggleMap` y `close` usan `===` e `indexOf` sobre el
    `item.map` que entrega el store. No pases copias ni `toRaw()`.
-8. **`dark:*` y `surface-*/80` no generan CSS** con Tailwind 2. Están en el tema, pero no hacen nada.
-9. **Tailwind 2 lee `purge`**, no `content`.
+8. **El tema es claro explícitamente.** Nuxt UI usa `colorMode: false`; no activar modo oscuro sin revisar contraste de la grilla.
+9. **Tailwind 4 se configura desde CSS y el plugin de Nuxt UI.** No hay `tailwind.config` ni plugin PostCSS heredado.
 
 ## Antes de dar por terminado un cambio
 

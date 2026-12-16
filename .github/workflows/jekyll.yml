@@ -7,23 +7,33 @@ permissions:
   contents: write
 jobs:
   build-and-deploy:
-    concurrency: ci-${{ github.ref }} # Recommended if you intend to make multiple deployments in quick succession.
+    concurrency: ci-${{ github.ref }}
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout 🛎️
+      - name: Checkout
         uses: actions/checkout@v4
-        
-      - name: Prepare Env
-        uses: pnpm/action-setup@v3
+
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@v2
         with:
-          version: 8
+          bun-version-file: package.json
 
-      - name: Install and Build 🔧 # This example project is built using npm and outputs the result to the 'build' folder. Replace with the commands required to build your project, or remove this step entirely if your site is pre-built.
-        run: |
-          pnpm i
-          pnpm run build
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
 
-      - name: Deploy 🚀
+      - name: Check types
+        run: bun run lint
+
+      - name: Lint
+        run: bun run lint:eslint --max-warnings 0
+
+      - name: Test
+        run: bun run test
+
+      - name: Build
+        run: bun run build
+
+      - name: Deploy
         uses: JamesIves/github-pages-deploy-action@v4
         with:
-          folder: dist # The folder the action should deploy.
+          folder: dist

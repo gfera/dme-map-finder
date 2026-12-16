@@ -31,16 +31,20 @@ const rpmConverter = (factor: number) =>
   );
 
 export const findRevLimiter = (buffer: Uint8Array): EcuMap[] => {
-  // Limiter pattern: ffff020101[value][exponent]. It appears twice.
+  // Only the 32K record layout is understood. A plausible RPM alone cannot
+  // establish that the same offsets mean the same thing in the 64K firmware.
+  if (buffer.length !== 0x8000) return [];
+  // Record: FF FF 02 01 01 [two other bytes] [value] [exponent].
   const pattern = [0xff, 0xff, 0x02, 0x01, 0x01];
   const maps: EcuMap[] = [];
   let from = 0;
 
-  for (let n = 1; n <= 2; n++) {
+  for (;;) {
     const hit = findPattern(buffer, pattern, from);
     if (hit === -1) break;
     const location = hit + 7;
-    from = location;
+    from = hit + 1;
+    if (location + 1 >= buffer.length) continue;
 
     const limiter = new RevLimiter(
       location,
@@ -52,7 +56,7 @@ export const findRevLimiter = (buffer: Uint8Array): EcuMap[] => {
 
     maps.push(
       EcuMap.fromValues({
-        name: `Rev Limiter ${n}`,
+        name: `Rev Limiter ${maps.length + 1}`,
         category: MapCategories.RevLimiter,
         address: location,
         dataAddress: location,
@@ -62,5 +66,7 @@ export const findRevLimiter = (buffer: Uint8Array): EcuMap[] => {
       })
     );
   }
-  return maps;
+  // The supported layout has two records. Extra candidates are ambiguous;
+  // invalid early hits must not hide the real pair later in the ROM.
+  return maps.length === 2 ? maps : [];
 };

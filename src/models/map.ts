@@ -6,8 +6,9 @@ import {
   UnitConverter,
 } from "../utils/unit-converters";
 
-/** An axis never has more than this many breakpoints. */
-export const MAX_AXIS_COUNT = 32;
+import { MapLayout, readMapLayout } from "../utils/map-structure";
+
+export { MAX_AXIS_COUNT } from "../utils/map-structure";
 
 const toHex4 = (value: number) =>
   "0x" + Math.max(value, 0).toString(16).padStart(4, "0");
@@ -113,63 +114,6 @@ export class MapAxis {
   }
 }
 
-interface FoundAxes {
-  x: MapAxis;
-  y: MapAxis;
-}
-
-/**
- * Reads the axes of the map that starts at `address`.
- *
- * `span` is the distance to the next map in the pointer table. When it matches the size of the
- * map exactly, the structure alone proves the map is real, even if its descriptors are unknown.
- * The last map has no next one (`Infinity`), so there we require known descriptors.
- */
-const findAxes = (
-  bytes: number[],
-  address: number,
-  span: number
-): FoundAxes | null => {
-  const xCount = bytes[address + 1] ?? 0;
-  if (xCount < 2 || xCount > MAX_AXIS_COUNT) return null;
-
-  const xDescriptor = findDescriptor(bytes[address]);
-  const x = new MapAxis(
-    address,
-    xDescriptor,
-    xCount,
-    bytes.slice(address + 2, address + 2 + xCount)
-  );
-
-  const yAddress = address + x.totalSize;
-  const yCount = bytes[yAddress + 1] ?? 0;
-  const yDescriptor = findDescriptor(bytes[yAddress] ?? 0);
-  const yPossible =
-    yCount >= 2 &&
-    yCount <= MAX_AXIS_COUNT &&
-    yAddress + 2 + yCount + xCount * yCount <= bytes.length;
-  const makeY = () =>
-    new MapAxis(
-      yAddress,
-      yDescriptor,
-      yCount,
-      bytes.slice(yAddress + 2, yAddress + 2 + yCount)
-    );
-
-  const size1D = x.totalSize + xCount;
-  const size2D = x.totalSize + yCount + 2 + xCount * yCount;
-
-  if (span === size1D) return { x, y: MapAxis.none() };
-  if (yPossible && span === size2D) return { x, y: makeY() };
-
-  // No exact fit: be strict about what the descriptors say.
-  if (!xDescriptor.known) return null;
-  if (yPossible && yDescriptor.known && size2D <= span) {
-    return { x, y: makeY() };
-  }
-  return { x, y: MapAxis.none() };
-};
-
 export interface CustomMapOptions {
   name: string;
   category: MapCategories;
@@ -194,6 +138,8 @@ export class EcuMap {
   public values: number[] = [];
   public converter: UnitConverter = CBase;
   public createAxisMaps = false;
+  public structureEvidence: MapLayout["evidence"] | null = null;
+  public classificationAmbiguous = false;
   public baseAxisMap: MapAxis | null = null;
   public name = "Unknown";
   public category: MapCategories = MapCategories.Unknown;
@@ -208,13 +154,22 @@ export class EcuMap {
 
   static detect(address: number, bytes: number[], span: number) {
     const map = new EcuMap(address);
-    const axes = findAxes(bytes, address, span);
-    if (!axes) {
+    const layout = readMapLayout(bytes, address, span);
+    if (!layout) {
       map._isValid = false;
       return map;
     }
-    map.xAxis = axes.x;
-    map.yAxis = axes.y;
+    const makeAxis = (at: number, count: number) =>
+      new MapAxis(
+        at,
+        findDescriptor(bytes[at]),
+        count,
+        bytes.slice(at + 2, at + 2 + count)
+      );
+    map.xAxis = makeAxis(address, layout.xCount);
+    if (layout.yCount > 1)
+      map.yAxis = makeAxis(address + map.xAxis.totalSize, layout.yCount);
+    map.structureEvidence = layout.evidence;
     map.readData(bytes);
     map.classify();
     return map;
@@ -326,27 +281,20 @@ export class EcuMap {
 
     const rpmVsLoad = xAxis.isRPM && yAxis.isLoad;
     const bigMap = xSize >= 12 && xSize <= 16 && ySize >= 6 && ySize <= 16;
-    const wotMap = xSize >= 16 && ySize === 1 && !xAxis.isSensor;
+    const wotMap = xSize >= 16 && ySize === 1 && xAxis.isRPM;
     const idleMap =
       xAxis.isCoolant &&
       xSize === 4 &&
       this.maxRawValue <= 150 &&
       this.minRawValue >= 60;
 
-    if (wotMap) {
-      if (this.couldBeIgnition()) {
-        this.setAsIgnitionMap("WOT");
-      } else if (this.couldBeFuel()) {
-        this.setAsFuelMap("WOT");
-      }
-      this.createAxisMaps = !!xAxis.descriptor?.known;
-    } else if (rpmVsLoad && bigMap && this.maxRawValue < 250) {
-      const label = yAxis.minValue < 3 ? "Low" : "High";
-      if (this.couldBeIgnition()) {
-        this.setAsIgnitionMap(label);
-      } else if (this.couldBeFuel()) {
-        this.setAsFuelMap(label);
-      }
+    if (wotMap || (rpmVsLoad && bigMap && this.maxRawValue < 250)) {
+      const ignition = this.couldBeIgnition();
+      const fuel = this.couldBeFuel();
+      const label = wotMap ? "WOT" : yAxis.minValue < 3 ? "Low" : "High";
+      this.classificationAmbiguous = ignition && fuel;
+      if (ignition && !fuel) this.setAsIgnitionMap(label);
+      if (fuel && !ignition) this.setAsFuelMap(label);
       this.createAxisMaps = true;
     } else if (idleMap) {
       this.category = MapCategories.Idle;
