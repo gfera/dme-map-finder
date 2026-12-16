@@ -1,54 +1,27 @@
-import { EcuMap, MapAxis, MapCategories } from "../models/map";
+import { EcuMap, MapCategories } from "../models/map";
 import { findPattern } from "./misc";
 
 export const findAFMMaps = (buffer: Uint8Array, bytes: number[]): EcuMap[] => {
-  // Post AFM  pattern: ffff020101[????][RPM][03]
-  const maps: EcuMap[] = [];
-  const pattern = [0x00, 0x01, 0x02];
-  const location = findPattern(buffer, pattern);
-  const firstMapLocation = location > 0 ? location - 13 : -1;
-  const secondMapLocation = firstMapLocation + 8;
-  const thridMapLocation = secondMapLocation + 8;
+  // The three AFM tables are together, 13 bytes before the pattern 00 01 02.
+  const location = findPattern(buffer, [0x00, 0x01, 0x02]);
+  if (location <= 0) return [];
 
-  if (firstMapLocation === -1) return [];
+  const first = location - 13;
+  const tables = [
+    { name: "AFM Scale Factor", address: first, size: 8 },
+    { name: "AFM 2", address: first + 8, size: 8 },
+    { name: "AFM Voltage Transfer", address: first + 16, size: 32 },
+  ];
 
-  {
-    // 1st Map
-    const map = new EcuMap(firstMapLocation, bytes, 8);
-    map.name = "AFM Scale Factor";
-    map.dataAddress = firstMapLocation;
-    map.category = MapCategories.AFM;
-    map.xAxis = new MapAxis(0, null, 8, []);
-    map.yAxis = new MapAxis(0, null, 1, []);
-    map.rawValues = bytes.slice(firstMapLocation, firstMapLocation + 8);
-    map.values = bytes.slice(firstMapLocation, firstMapLocation + 8);
-    maps.push(map);
-  }
-
-  {
-    // 2nd Map
-    const map = new EcuMap(secondMapLocation, bytes, 8);
-    map.name = "AFM 2";
-    map.dataAddress = secondMapLocation;
-    map.category = MapCategories.AFM;
-    map.xAxis = new MapAxis(0, null, 8, []);
-    map.yAxis = new MapAxis(0, null, 1, []);
-    map.rawValues = bytes.slice(secondMapLocation, secondMapLocation + 8);
-    map.values = [...map.rawValues];
-    maps.push(map);
-  }
-  {
-    // 3rd Map
-    const map = new EcuMap(thridMapLocation, bytes, 32);
-    map.dataAddress = thridMapLocation;
-    map.name = "AFM Voltage Transfer";
-    map.category = MapCategories.AFM;
-    map.xAxis = new MapAxis(0, null, 32, []);
-    map.yAxis = new MapAxis(0, null, 1, []);
-    map.rawValues = bytes.slice(thridMapLocation, thridMapLocation + 32);
-    map.values = [...map.rawValues];
-    maps.push(map);
-  }
-
-  return maps;
+  return tables.map(({ name, address, size }) => {
+    const rawValues = bytes.slice(address, address + size);
+    return EcuMap.fromValues({
+      name,
+      category: MapCategories.AFM,
+      address,
+      dataAddress: address,
+      rawValues,
+      values: [...rawValues],
+    });
+  });
 };

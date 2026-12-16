@@ -19,7 +19,7 @@
           <span class="ml-1">(0x{{ toHex(map.xAxis.descriptor.value) }})</span>
         </h4>
         <h4 v-if="map.yAxis.descriptor">
-          <span><b>xAxis:</b>{{ map.yAxis.descriptor.name }} </span>
+          <span><b>yAxis:</b>{{ map.yAxis.descriptor.name }} </span>
           <span class="ml-1">(0x{{ toHex(map.yAxis.descriptor.value) }})</span>
         </h4>
       </div>
@@ -59,7 +59,7 @@
   </div>
 </template>
 <script lang="ts" setup>
-import {  PropType, ref } from "vue";
+import { PropType, computed, ref } from "vue";
 import { AsideMap, EcuMap } from "../models/map";
 
 import { useMainStore } from "@/store";
@@ -71,9 +71,10 @@ const props = defineProps({
     required: true,
   },
 });
-const rows = props.map.yAxis?.count || 1;
-const cols = props.map.xAxis?.count || 1;
-const size = `${cols}x${rows}`;
+// Computed: Vue reuses this component when the map changes.
+const rows = computed(() => props.map.yAxis.count);
+const cols = computed(() => props.map.xAxis.count);
+const size = computed(() => `${cols.value}x${rows.value}`);
 
 
 const showRaw = ref(false);
@@ -82,7 +83,7 @@ const toggleRaw = () =>{
 }
 
 const getValue = (row: number, col: number, raw=false) => {
-  const pos = rows === 1 ? col : col * rows + row;
+  const pos = rows.value === 1 ? col : col * rows.value + row;
   return raw ? props.map.rawValues[pos] : props.map.values[pos];
 };
 

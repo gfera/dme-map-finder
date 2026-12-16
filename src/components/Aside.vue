@@ -1,31 +1,32 @@
 <template>
   <aside
     ref="asideRef"
-    class="relative w-full max-w-xl flex-shrink-0 h-full shadow-2xl text-left flex flex-col bg-white dark:bg-gray-700 resize-x select-none "
-    :style="asideStyle"
+    class="relative w-full max-w-xl flex-shrink-0 h-full shadow-2xl text-left flex flex-col bg-white dark:bg-gray-700 select-none"
+    style="width: auto"
   >
     <div class="p-4 flex-shrink">
       <FileUpload
         mode="basic"
+        custom-upload
+        auto
         :max-file-size="1000000"
         choose-label="Open Rom"
-
-        @select="fileSelect"
+        @uploader="fileSelect"
+      />
+      <p
+        v-if="loadError"
+        class="mt-2 text-sm text-red-600"
+        role="alert"
       >
-        <template #header="{ chooseCallback }">
-          <Button
-            label="Open file"
-            @click="chooseCallback"
-          />
-        </template>
-        <template #content />
-      </FileUpload>
+        {{ loadError }}
+      </p>
 
-      <template v-if="ecuNumber">
+      <template v-if="loadedBin">
+        <h3><b>File:</b> {{ fileName }}</h3>
         <h3><b>Potential maps found:</b> {{ maps.length }}</h3>
-        <h3><b>ECU:</b>{{ ecuNumber }}</h3>
-        <h3><b>Checksum:</b>{{ checksumNew }}</h3>
-        <h3><b>Current Checksum:</b>{{ checksumCurrent }}</h3>
+        <h3><b>ECU:</b> {{ ecuNumber || "unknown" }}</h3>
+        <h3><b>Checksum:</b> {{ checksumNew }}</h3>
+        <h3><b>Current Checksum:</b> {{ checksumCurrent }}</h3>
         <XDF />
       </template>
     </div>
@@ -42,63 +43,58 @@
         <AccordionTab
           v-for="group in groups"
           :key="group.name"
-          :name="group.name"
           :header="group.name"
         >
-          <AsideList :group="(group as any)" />
+          <AsideList :group="group" />
         </AccordionTab>
       </Accordion>
     </ScrollPanel>
     <div
       ref="resizeHandler"
-      class="absolute top-0 -right-1 w-2 h-full hover:bg-gray-400 cursor-move z-10"
+      class="absolute top-0 -right-1 w-2 h-full hover:bg-gray-400 z-10"
+      style="cursor: col-resize; touch-action: none"
     />
   </aside>
 </template>
 <script lang="ts" setup>
-import { computed, reactive, ref, watch } from "vue";
+import { computed, ref } from "vue";
 
 import { useMainStore } from "../store";
 
 import AsideList from "./AsideList.vue";
 import XDF from "@/components/xdf/Main.vue";
-import { AsideMap } from "@/models/map";
 import Accordion from "primevue/accordion";
 import AccordionTab from "primevue/accordiontab";
-import FileUpload, { FileUploadSelectEvent } from "primevue/fileupload";
-import Button from "primevue/button";
-import { useDraggable } from "@vueuse/core";
+import FileUpload, { FileUploadUploaderEvent } from "primevue/fileupload";
 import { useResizer } from "@/composables/useResizer";
 import ScrollPanel from "primevue/scrollpanel";
 
 // Aside size
-const asideRef = ref();
+const asideRef = ref<HTMLElement>();
 const resizeHandler = ref<HTMLElement>();
-const asideStyle = reactive({width:'auto'});
-const {isResizing,size} = useResizer(asideRef,{handle:{right:resizeHandler}})
-
+useResizer(asideRef, resizeHandler);
 
 const store = useMainStore();
 
 // File opening
-const fileSelect = (event: FileUploadSelectEvent) => {
+const fileSelect = (event: FileUploadUploaderEvent) => {
   const file = [event.files].flat()[0];
+  if (!file) return;
   file.arrayBuffer().then((buffer) => {
     store.loadFile({ name: file.name, buffer });
   });
 };
 
 // BIN data
+const loadedBin = computed(() => store.loadedBin);
+const loadError = computed(() => store.loadError);
+const fileName = computed(() => store.fileName);
 const ecuNumber = computed(() => store.ecuNumber);
 const checksumCurrent = computed(() => store.checksumCurrent);
 const checksumNew = computed(() => store.checksumNew);
 
-// Map Groups
-const groups = computed(() => store.mapGroups);
-
 // Maps
 const maps = computed(() => store.maps);
-const toggleMap = (item: AsideMap) => {
-  store.toggleMap(item);
-};
+// Groups without maps would be empty accordion tabs.
+const groups = computed(() => store.mapGroups.filter((g) => g.items.length > 0));
 </script>

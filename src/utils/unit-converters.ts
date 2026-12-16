@@ -1,16 +1,35 @@
 export class UnitConverter {
+  /**
+   * @param converter    raw byte -> displayed value (used on screen)
+   * @param xdfconverter the same conversion as a TunerPro equation (used in the XDF). Keep both in sync.
+   * @param xdfdelta     the slope-only part of the equation (no offset). Axis tables are stored as
+   *                     deltas, and a delta converts without the offset. Defaults to `xdfconverter`.
+   */
   constructor(
     public name: string,
     public converter: (v: number) => number,
     public xdfconverter: string,
-    public unit: string = ""
+    public unit: string = "",
+    public xdfdelta: string = xdfconverter
   ) {}
+
+  /** Lowest and highest displayed value a raw byte (0-255) can take. */
+  get range() {
+    const values: number[] = [];
+    for (let raw = 0; raw <= 255; raw++) {
+      const v = this.converter(raw);
+      if (Number.isFinite(v)) values.push(v);
+    }
+    return { min: Math.min(...values), max: Math.max(...values) };
+  }
 }
 
 export const CIgnitionBTDC = new UnitConverter(
   "Ignition",
   (v: number) => v * 0.75 - 22.5,
-  "(X*0.75)-22.5"
+  "(X*0.75)-22.5",
+  "",
+  "(X*0.75)"
 );
 
 export const CLoad = new UnitConverter(
@@ -37,7 +56,8 @@ export const CAirTemperature = new UnitConverter(
   "Air Temp",
   (v: number) => parseFloat((v * 0.65 - 33.5).toFixed(1)),
   "X*0.65-33.5",
-  "c"
+  "c",
+  "X*0.65"
 );
 export const CVolts = new UnitConverter(
   "Volts",
@@ -48,8 +68,9 @@ export const CVolts = new UnitConverter(
 export const CCoolant = new UnitConverter(
   "Coolant",
   (v: number) => parseFloat((v * 0.65 - 33.5).toFixed(1)),
-  "X*0.65-32.5",
-  "c"
+  "X*0.65-33.5",
+  "c",
+  "X*0.65"
 );
 
 export const CAFR = new UnitConverter(
@@ -62,7 +83,7 @@ export const CAFR = new UnitConverter(
 export const CAirMass = new UnitConverter(
   "AirMass",
   (v: number) => parseFloat((v * 0.2).toFixed(1)),
-  "X*.02",
+  "X*0.2",
   "Kg/h"
 );
 

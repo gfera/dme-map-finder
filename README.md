@@ -1,11 +1,21 @@
-# Vue 3 + Typescript + Vite
+# DME Map Finder
 
-This template should help get you started developing with Vue 3 and Typescript in Vite. The template uses Vue 3 `<script setup>` SFCs, check out the [script setup docs](https://v3.vuejs.org/api/sfc-script-setup.html#sfc-script-setup) to learn more.
+Web app that opens the ROM dump (`.bin`, 32 KB or 64 KB) of a Bosch Motronic 1.x engine computer
+(BMW M42/M43), finds its calibration tables ("maps"), shows them, and exports a
+[TunerPro](https://www.tunerpro.net/) definition (`.xdf`) so you can edit them. It never changes the ROM
+and nothing leaves your browser.
 
-## Recommended IDE Setup
+Live: <https://gfera.github.io/dme-map-finder/>
 
-- [VSCode](https://code.visualstudio.com/) + [Volar](https://marketplace.visualstudio.com/items?itemName=johnsoncodehk.volar)
+## Development
 
-## Type Support For `.vue` Imports in TS
+```bash
+bun install            # bun is the only supported runtime and package manager
+bun run dev            # http://localhost:3000/dme-map-finder/
+bun run test           # vitest, against the ROMs in tests/fixtures
+bun run lint           # type check
+bun run lint:eslint    # ESLint + Prettier
+bun run build          # dist/
+```
 
-Since TypeScript cannot handle type information for `.vue` imports, they are shimmed to be a generic Vue component type by default. In most cases this is fine if you don't really care about component prop types outside of templates. However, if you wish to get actual prop types in `.vue` imports (for example to get props validation when using manual `h(...)` calls), you can enable Volar's `.vue` type support plugin by running `Volar: Switch TS Plugin on/off` from VSCode command palette.
+Using this repo with an AI agent? Start at [AGENTS.md](AGENTS.md).

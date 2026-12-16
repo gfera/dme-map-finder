@@ -1,10 +1,14 @@
-import { EcuMap, MapAxis, MapCategories } from "../models/map";
+import { EcuMap, MapCategories } from "../models/map";
 import { findPattern } from "./misc";
+import { UnitConverter } from "./unit-converters";
 
 const LimiterConversionFactor = 7500000;
+// Anything outside this is not a rev limiter: the ROM has some other layout.
+const MIN_PLAUSIBLE_RPM = 1000;
+const MAX_PLAUSIBLE_RPM = 12000;
 
 export class RevLimiter {
-  private factor: number;
+  public factor: number;
   constructor(
     public location: number,
     public byte1: number,
@@ -16,54 +20,47 @@ export class RevLimiter {
   get toRPM() {
     return Math.round(LimiterConversionFactor / (this.byte1 * this.factor));
   }
-  update(rpm: number) {
-    this.byte1 = Math.round(LimiterConversionFactor / rpm / this.factor);
-  }
 }
 
-export const findRevLimiter = (buffer: Uint8Array): EcuMap[] => {
-  // Pre limiter pattern: ffff020101[????][RPM][03]
-  const maps: EcuMap[] = [];
-  const bytes = [0xff, 0xff, 0x02, 0x01, 0x01];
-  const location = findPattern(buffer, bytes);
-  const firstLimiter = location > 0 ? location + 7 : -1;
-  const secondLimiter =
-    firstLimiter > 0 ? findPattern(buffer, bytes, firstLimiter) + 7 : -1;
+const rpmConverter = (factor: number) =>
+  new UnitConverter(
+    "Rev Limiter",
+    (v) => Math.round(LimiterConversionFactor / (v * factor)),
+    `${LimiterConversionFactor}/(X*${factor})`,
+    "rpm"
+  );
 
-  const limiter1: RevLimiter =
-    firstLimiter !== -1
-      ? new RevLimiter(
-          firstLimiter,
-          buffer[firstLimiter],
-          buffer[firstLimiter + 1]
-        )
-      : null;
-  const limiter2: RevLimiter = limiter1
-    ? new RevLimiter(
-        secondLimiter,
-        buffer[secondLimiter],
-        buffer[secondLimiter + 1]
-      )
-    : null;
-  if (limiter1) {
-    const map = new EcuMap(limiter1.location, [limiter1.byte1], 1);
-    map.name = "Rev Limiter 1";
-    map.category = MapCategories.RevLimiter;
-    map.xAxis = new MapAxis(0, null, 1, []);
-    map.yAxis = new MapAxis(0, null, 1, []);
-    map.rawValues = [limiter1.byte1];
-    map.values = [limiter1.toRPM];
-    maps.push(map);
-  }
-  if (limiter2) {
-    const map = new EcuMap(limiter2.location, [limiter2.byte1], 1);
-    map.name = "Rev Limiter 2";
-    map.category = MapCategories.RevLimiter;
-    map.xAxis = new MapAxis(0, null, 1, []);
-    map.yAxis = new MapAxis(0, null, 1, []);
-    map.rawValues = [limiter2.byte1];
-    map.values = [limiter2.toRPM];
-    maps.push(map);
+export const findRevLimiter = (buffer: Uint8Array): EcuMap[] => {
+  // Limiter pattern: ffff020101[value][exponent]. It appears twice.
+  const pattern = [0xff, 0xff, 0x02, 0x01, 0x01];
+  const maps: EcuMap[] = [];
+  let from = 0;
+
+  for (let n = 1; n <= 2; n++) {
+    const hit = findPattern(buffer, pattern, from);
+    if (hit === -1) break;
+    const location = hit + 7;
+    from = location;
+
+    const limiter = new RevLimiter(
+      location,
+      buffer[location],
+      buffer[location + 1]
+    );
+    const rpm = limiter.toRPM;
+    if (!(rpm >= MIN_PLAUSIBLE_RPM && rpm <= MAX_PLAUSIBLE_RPM)) continue;
+
+    maps.push(
+      EcuMap.fromValues({
+        name: `Rev Limiter ${n}`,
+        category: MapCategories.RevLimiter,
+        address: location,
+        dataAddress: location,
+        rawValues: [limiter.byte1],
+        values: [rpm],
+        converter: rpmConverter(limiter.factor),
+      })
+    );
   }
   return maps;
 };

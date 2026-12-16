@@ -2,7 +2,6 @@ import {
   CAirMass,
   CAirTemperature,
   CCoolant,
-  CIgnitionBTDC,
   CLoad,
   CRPM,
   CTPS,
@@ -20,7 +19,7 @@ export interface MapDescriptor {
 }
 
 const createDescriptor = (
-  name: string,
+  name: string | null,
   value: number,
   converter?: UnitConverter
 ): MapDescriptor => ({
@@ -28,7 +27,7 @@ const createDescriptor = (
   value,
   converter,
   conversion: converter?.converter,
-  unit: converter?.unit,
+  unit: converter?.unit ?? "",
   known: !!name,
 });
 

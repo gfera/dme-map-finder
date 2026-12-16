@@ -15,7 +15,6 @@
 		"files.enableTrash": false,
 		"eslint.format.enable": true,
 		"eslint.alwaysShowStatus": true,
-		"eslint.packageManager": "yarn",
 		"[typescript]": {
 			"editor.defaultFormatter": "dbaeumer.vscode-eslint",
 		},

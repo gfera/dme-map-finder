@@ -20,7 +20,7 @@
       >
         <Map
           v-for="map in maps"
-          :key="map.address"
+          :key="map.dataAddress"
           :map="map"
         />
       </div>
@@ -31,14 +31,11 @@
 import { computed } from "vue";
 
 import { useMainStore } from "@/store";
-import { EcuMap } from "@/models/map";
 
 import Map from "@/components/Map.vue";
 import Aside from "@/components/Aside.vue";
 
 const store = useMainStore();
 
-const maps = computed(() => store.openedMaps as EcuMap[]);
-
-
+const maps = computed(() => store.openedMaps);
 </script>

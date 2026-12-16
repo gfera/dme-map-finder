@@ -6,13 +6,24 @@ import {
   UnitConverter,
 } from "../utils/unit-converters";
 
+/** An axis never has more than this many breakpoints. */
+export const MAX_AXIS_COUNT = 32;
+
+const toHex4 = (value: number) =>
+  "0x" + Math.max(value, 0).toString(16).padStart(4, "0");
+
+const toHex2 = (value: number) => "0x" + value.toString(16).padStart(2, "0");
+
+const min = (values: number[]) => (values.length ? Math.min(...values) : 0);
+const max = (values: number[]) => (values.length ? Math.max(...values) : 0);
+
 export class MapAxis {
-  public values!: number[];
-  public allValues!: number[];
+  public values: number[] = [];
   private _minRawValue = 0;
   private _maxRawValue = 0;
   private _minValue = 0;
   private _maxValue = 0;
+
   constructor(
     public address: number,
     public descriptor: MapDescriptor | null,
@@ -21,6 +32,20 @@ export class MapAxis {
   ) {
     this.calcValues();
   }
+
+  /** The "axis" of a one-dimensional map: it is not in the ROM. */
+  static none() {
+    return new MapAxis(-1, null, 1, []);
+  }
+
+  /** Axis of a table that edits another axis: its columns are just 1..count. */
+  static index(address: number, count: number) {
+    const axis = new MapAxis(address, null, count, []);
+    axis.values = Array.from({ length: count }, (_, i) => i + 1);
+    return axis;
+  }
+
+  /** Bytes taken in the ROM: descriptor, count and the deltas. */
   get totalSize() {
     return this.count > 1 ? this.count + 2 : 0;
   }
@@ -39,34 +64,39 @@ export class MapAxis {
   get isIAT() {
     return this.descriptor?.name === "IAT";
   }
-  get isTPS() {
-    return this.descriptor?.name === "TPS";
-  }
   get isSensor() {
     const str = this.descriptor?.name.toLowerCase() || "";
     return str.indexOf("linearization") >= 0 || str.indexOf("constant") >= 0;
   }
+  /** Name for titles. Descriptors we cannot name show their byte. */
+  get label() {
+    if (!this.descriptor) return "";
+    return this.descriptor.known
+      ? this.descriptor.name
+      : `Unknown ${toHex2(this.descriptor.value)}`;
+  }
   get addressString() {
-    const valStr = this.address.toString(16);
-    return "0x" + valStr.padStart(4, "0");
+    return toHex4(this.address);
   }
 
   private calcValues() {
-    this.values = this.rawValues.map((_, i) => {
-      return this.rawValues.reduceRight(
-        (prev, next, idx) => (idx >= i ? prev - next : prev),
-        256
-      );
-    });
-    if (!this.descriptor) return;
-    const { conversion } = this.descriptor;
+    // The axis is stored as deltas: value[i] = 256 - sum(raw[i..n-1])
+    let sum = 0;
+    const values: number[] = new Array(this.rawValues.length);
+    for (let i = this.rawValues.length - 1; i >= 0; i--) {
+      sum += this.rawValues[i];
+      values[i] = 256 - sum;
+    }
+    this.values = values;
+    this._minRawValue = min(this.rawValues);
+    this._maxRawValue = max(this.rawValues);
+
+    const conversion = this.descriptor?.conversion;
     if (conversion) {
       this.values = this.values.map((v) => conversion(v));
-      this._maxValue = Math.max(...this.values);
-      this._minValue = Math.min(...this.values);
+      this._maxValue = max(this.values);
+      this._minValue = min(this.values);
     }
-    this._minRawValue = Math.min(...this.rawValues);
-    this._maxRawValue = Math.max(...this.rawValues);
   }
 
   get minValue() {
@@ -83,97 +113,144 @@ export class MapAxis {
   }
 }
 
+interface FoundAxes {
+  x: MapAxis;
+  y: MapAxis;
+}
+
+/**
+ * Reads the axes of the map that starts at `address`.
+ *
+ * `span` is the distance to the next map in the pointer table. When it matches the size of the
+ * map exactly, the structure alone proves the map is real, even if its descriptors are unknown.
+ * The last map has no next one (`Infinity`), so there we require known descriptors.
+ */
+const findAxes = (
+  bytes: number[],
+  address: number,
+  span: number
+): FoundAxes | null => {
+  const xCount = bytes[address + 1] ?? 0;
+  if (xCount < 2 || xCount > MAX_AXIS_COUNT) return null;
+
+  const xDescriptor = findDescriptor(bytes[address]);
+  const x = new MapAxis(
+    address,
+    xDescriptor,
+    xCount,
+    bytes.slice(address + 2, address + 2 + xCount)
+  );
+
+  const yAddress = address + x.totalSize;
+  const yCount = bytes[yAddress + 1] ?? 0;
+  const yDescriptor = findDescriptor(bytes[yAddress] ?? 0);
+  const yPossible =
+    yCount >= 2 &&
+    yCount <= MAX_AXIS_COUNT &&
+    yAddress + 2 + yCount + xCount * yCount <= bytes.length;
+  const makeY = () =>
+    new MapAxis(
+      yAddress,
+      yDescriptor,
+      yCount,
+      bytes.slice(yAddress + 2, yAddress + 2 + yCount)
+    );
+
+  const size1D = x.totalSize + xCount;
+  const size2D = x.totalSize + yCount + 2 + xCount * yCount;
+
+  if (span === size1D) return { x, y: MapAxis.none() };
+  if (yPossible && span === size2D) return { x, y: makeY() };
+
+  // No exact fit: be strict about what the descriptors say.
+  if (!xDescriptor.known) return null;
+  if (yPossible && yDescriptor.known && size2D <= span) {
+    return { x, y: makeY() };
+  }
+  return { x, y: MapAxis.none() };
+};
+
+export interface CustomMapOptions {
+  name: string;
+  category: MapCategories;
+  address: number;
+  dataAddress: number;
+  rawValues: number[];
+  values: number[];
+  converter?: UnitConverter;
+}
+
+/**
+ * A table of the ECU. Create it with one of the static factories:
+ * - `detect`: from the bytes at a pointer of the map table.
+ * - `fromAxis`: a table that edits an axis of another map.
+ * - `fromValues`: for data that is not in the map table (rev limiter, AFM).
+ */
 export class EcuMap {
   public dataAddress = 0;
-  public xAxis: MapAxis;
-  public yAxis: MapAxis;
+  public xAxis: MapAxis = MapAxis.none();
+  public yAxis: MapAxis = MapAxis.none();
   public rawValues: number[] = [];
   public values: number[] = [];
-  public converter = CBase;
-  public converters!: UnitConverter[];
+  public converter: UnitConverter = CBase;
   public createAxisMaps = false;
-  //
-  private _debug = false;
+  public baseAxisMap: MapAxis | null = null;
+  public name = "Unknown";
+  public category: MapCategories = MapCategories.Unknown;
+
+  private _isValid = true;
   private _minRawValue = 0;
   private _maxRawValue = 0;
   private _minValue = 0;
   private _maxValue = 0;
-  //
 
-  public name = "Unknown";
-  public category: MapCategories = MapCategories.Unknown;
-  private _isValid = true;
+  private constructor(public address: number) {}
 
-  constructor(
-    public address: number,
-    public bytes: number[],
-    private potentialSize: number,
-    public baseAxisMap: MapAxis = null
-  ) {
-    if (address === 0x5abb) {
-      this._debug = true;
+  static detect(address: number, bytes: number[], span: number) {
+    const map = new EcuMap(address);
+    const axes = findAxes(bytes, address, span);
+    if (!axes) {
+      map._isValid = false;
+      return map;
     }
-    if (this.baseAxisMap) {
-      this.initAxis();
-    } else {
-      this.init();
-    }
+    map.xAxis = axes.x;
+    map.yAxis = axes.y;
+    map.readData(bytes);
+    map.classify();
+    return map;
   }
 
-  private initAxis() {
-    const { address, potentialSize, baseAxisMap } = this;
-    const dummyDescriptor = findDescriptor(0);
-    const converter = baseAxisMap.descriptor.converter;
-    const values = new Array(potentialSize).fill(0).map((v, i) => i);
-    this.xAxis = new MapAxis(
-      address,
-      dummyDescriptor,
-      this.potentialSize,
-      values
-    );
-    this.yAxis = new MapAxis(address, dummyDescriptor, 1, []);
-    this.dataAddress = baseAxisMap.address + 2;
-    this.rawValues = baseAxisMap.rawValues;
-    this.values = baseAxisMap.values;
-    this._minRawValue = baseAxisMap.minRawValue;
-    this._maxRawValue = baseAxisMap.maxRawValue;
-    this.converter = converter;
+  static fromAxis(address: number, baseAxisMap: MapAxis) {
+    const map = new EcuMap(address);
+    map.baseAxisMap = baseAxisMap;
+    map.xAxis = MapAxis.index(address, baseAxisMap.count);
+    map.dataAddress = baseAxisMap.address + 2;
+    map.rawValues = baseAxisMap.rawValues;
+    map.values = baseAxisMap.values;
+    map.converter = baseAxisMap.descriptor?.converter ?? CBase;
+    map.updateRange();
+    return map;
   }
 
-  private init() {
-    this.findAxis();
-    if (this.isValid) {
-      this.findData();
-      this.clasifyMap();
-    } else {
-      this._debug && console.log("Invalid map");
-    }
+  static fromValues(options: CustomMapOptions) {
+    const map = new EcuMap(options.address);
+    map.name = options.name;
+    map.category = options.category;
+    map.dataAddress = options.dataAddress;
+    map.rawValues = options.rawValues;
+    map.values = options.values;
+    map.converter = options.converter ?? CBase;
+    map.xAxis = MapAxis.index(0, options.rawValues.length);
+    map.updateRange();
+    return map;
   }
 
-  private analyzeAxis(
-    address: number,
-    array: number[],
-    currMapSize: number,
-    potentialSize: number
-  ) {
-    const descriptor = findDescriptor(array[0]);
-    const count = array[1];
-    const values = array.slice(2, count + 2);
-    const yAxisFits = currMapSize < potentialSize;
-
-    this._debug &&
-      console.log("Analyzing axis", {
-        descriptor,
-        count,
-        values,
-        potentialSize,
-      });
-
-    return count > 32 || !descriptor.known || !yAxisFits
-      ? new MapAxis(-1, descriptor, 1, [])
-      : new MapAxis(address, descriptor, count, values);
+  get isValid() {
+    return this._isValid;
   }
-
+  get isAxis() {
+    return this.baseAxisMap !== null;
+  }
   get minValue() {
     return this._minValue;
   }
@@ -186,161 +263,101 @@ export class EcuMap {
   get maxRawValue() {
     return this._maxRawValue;
   }
-  get isValid() {
-    return this._isValid;
-  }
   get addressString() {
-    const valStr = this.address.toString(16);
-    return "0x" + valStr.padStart(4, "0");
+    return toHex4(this.address);
   }
-
   get dataAddressString() {
-    const valStr = this.dataAddress.toString(16);
-    return "0x" + valStr.padStart(4, "0");
+    return toHex4(this.dataAddress);
   }
 
-  private findAxis() {
-    this._debug && console.log("Finding axis");
-    const { address, bytes, potentialSize } = this;
-    const xAxis: MapAxis | null = this.analyzeAxis(
-      address,
-      bytes.slice(address),
-      0,
-      potentialSize
-    );
-    if (!xAxis || !xAxis.descriptor.known) {
-      this._debug && console.log("No X Axis, invalid map");
-      this._isValid = false;
-      return null;
-    }
-    this.xAxis = xAxis;
-    this._debug && console.log("X Axis found", this.xAxis);
-
-    const mapSize = xAxis.totalSize + xAxis.count;
-    const yAxisAddress = address + xAxis.totalSize;
-
-    this.yAxis = this.analyzeAxis(
-      yAxisAddress,
-      bytes.slice(yAxisAddress, yAxisAddress + 14),
-      mapSize,
-      potentialSize
-    );
-  }
-
-  private findData() {
+  private readData(bytes: number[]) {
     const { xAxis, yAxis } = this;
-    if (!xAxis) {
-      this._isValid = false;
-      return;
-    }
-    const dataSize = xAxis.count * (yAxis?.count || 1);
-    this.dataAddress = this.address + xAxis.totalSize + (yAxis?.totalSize || 0);
-    this.rawValues = this.bytes.slice(
-      this.dataAddress,
-      this.dataAddress + dataSize
-    );
-    this._minRawValue = Math.min(...this.rawValues);
-    this._maxRawValue = Math.max(...this.rawValues);
-    if (
-      this.rawValues.filter((v, i, arr) => arr.indexOf(v) === i).length === 1
-    ) {
-      // Means all values are equal. Discard.
-      // this._isValid = false;
-    }
+    const dataSize = xAxis.count * yAxis.count;
+    this.dataAddress = this.address + xAxis.totalSize + yAxis.totalSize;
+    this.rawValues = bytes.slice(this.dataAddress, this.dataAddress + dataSize);
+    this.values = this.rawValues;
+    this.updateRange();
   }
 
-  private checkValues(values: number[]) {
-    return {
-      min: Math.min(...values),
-      max: Math.max(...values),
-      avg: values.reduce((p, v) => p + v, 0) / values.length,
-    };
+  /** Raw and converted limits. The converted ones are what the raw byte can represent. */
+  private updateRange() {
+    this._minRawValue = min(this.rawValues);
+    this._maxRawValue = max(this.rawValues);
+    const { min: lo, max: hi } = this.converter.range;
+    this._minValue = Math.round(lo * 100) / 100;
+    this._maxValue = Math.round(hi * 100) / 100;
   }
 
   private couldBeIgnition() {
     const values = this.rawValues.map(CIgnitionBTDC.converter);
-    const { min, max } = this.checkValues(values);
-    return {
-      is: min > -6 && max < 60 && values.length > 2,
-      values,
-    };
+    return min(values) > -6 && max(values) < 60 && values.length > 2;
   }
 
   private couldBeFuel() {
     const values = this.rawValues.map(CAFR.converter);
-    const { min, max } = this.checkValues(values);
-    return {
-      is: min >= 8 && max <= 25 && values.length > 2,
-      values,
-    };
+    return min(values) >= 8 && max(values) <= 25 && values.length > 2;
   }
-  private setAsIgnitionMap(prefix: string) {
+
+  private setAsIgnitionMap(label = "") {
     this.converter = CIgnitionBTDC;
     this.values = this.rawValues.map(CIgnitionBTDC.converter);
-    this.name = `Advance ${prefix} (BTDC)`;
+    this.name = ["Advance", label, "(BTDC)"].filter(Boolean).join(" ");
     this.category = MapCategories.Ignition;
+    this.updateRange();
   }
-  private setAsFuelMap(prefix: string) {
+
+  private setAsFuelMap(label = "") {
     this.converter = CAFR;
     this.values = this.rawValues.map(CAFR.converter);
+    this.name = ["Fuel", label, "(AFR)"].filter(Boolean).join(" ");
     this.category = MapCategories.Injection;
-    this.name = `Fuel ${prefix} (AFR)`;
+    this.updateRange();
   }
 
-  public custProps = null;
+  /** The first rule that matches decides the kind of map. */
+  private classify() {
+    const { xAxis, yAxis } = this;
+    const xSize = xAxis.count;
+    const ySize = yAxis.count;
 
-  private clasifyMap() {
-    const xSize = this.xAxis.count;
-    const ySize = this.yAxis?.count || 1;
-    this._maxRawValue = Math.max(...this.rawValues);
-    this._minRawValue = Math.min(...this.rawValues);
+    // Default: unknown
+    this.name = `${xSize}x${ySize} ${xAxis.label}`;
+    if (ySize > 1) this.name += ` vs ${yAxis.label}`;
 
-    // Default unknown
-    this.values = this.rawValues;
-    this.name = `${xSize}x${ySize} ${this.xAxis.descriptor.name}`;
-    if (ySize > 1) {
-      this.name += ` vs ${this.yAxis.descriptor.name}`;
-    }
-
-    // Detect patterns
-    const RPMVsLoad = this.xAxis.isRPM && this.yAxis.isLoad;
-    const couldBeIgnition = this.couldBeIgnition();
-    const couldBeFuel = this.couldBeFuel();
+    const rpmVsLoad = xAxis.isRPM && yAxis.isLoad;
     const bigMap = xSize >= 12 && xSize <= 16 && ySize >= 6 && ySize <= 16;
-    const wotMap = xSize >= 16 && ySize === 1;
+    const wotMap = xSize >= 16 && ySize === 1 && !xAxis.isSensor;
     const idleMap =
-      this.xAxis.isCoolant &&
+      xAxis.isCoolant &&
       xSize === 4 &&
       this.maxRawValue <= 150 &&
       this.minRawValue >= 60;
 
-    if (wotMap && !this.baseAxisMap) {
-      if (couldBeIgnition.is) {
+    if (wotMap) {
+      if (this.couldBeIgnition()) {
         this.setAsIgnitionMap("WOT");
-      } else if (couldBeFuel.is) {
+      } else if (this.couldBeFuel()) {
         this.setAsFuelMap("WOT");
       }
-      if (this.xAxis.descriptor.known) {
-        this.createAxisMaps = true;
-      }
-    } else if (RPMVsLoad && bigMap && this.maxRawValue < 250) {
-      const partType = this.yAxis.minValue < 3 ? "Low " : "High ";
-      if (couldBeIgnition.is) {
-        this.setAsIgnitionMap(partType);
-      } else if (couldBeFuel.is) {
-        this.setAsFuelMap(partType);
+      this.createAxisMaps = !!xAxis.descriptor?.known;
+    } else if (rpmVsLoad && bigMap && this.maxRawValue < 250) {
+      const label = yAxis.minValue < 3 ? "Low" : "High";
+      if (this.couldBeIgnition()) {
+        this.setAsIgnitionMap(label);
+      } else if (this.couldBeFuel()) {
+        this.setAsFuelMap(label);
       }
       this.createAxisMaps = true;
     } else if (idleMap) {
       this.category = MapCategories.Idle;
-      this.name = `Idle speed`;
-    } else if (this.xAxis.isRPM && this.yAxis?.isIAT && couldBeFuel.is) {
-      this.setAsFuelMap("");
-      this.name = `Fuel Enrichment vs IAT`;
-    } else if (this.xAxis.isRPM && this.yAxis?.descriptor.name === "Volts") {
+      this.name = "Idle speed";
+    } else if (xAxis.isRPM && yAxis.isIAT && this.couldBeFuel()) {
+      this.setAsFuelMap();
+      this.name = "Fuel Enrichment vs IAT";
+    } else if (xAxis.isRPM && yAxis.descriptor?.name === "Volts") {
       this.category = MapCategories.Ignition;
-      this.name = `Ignition Dwell`;
-    } else if (this.xAxis.isSensor) {
+      this.name = "Ignition Dwell";
+    } else if (xAxis.isSensor) {
       this.category = MapCategories.Sensors;
     }
   }

@@ -1,16 +1,17 @@
-import { ref, shallowRef } from "vue";
+import { Ref, computed, ref, shallowRef } from "vue";
 import { defineStore } from "pinia";
-import { AsideMap, EcuMap } from "../models/map";
+import { AsideMap, EcuMap, MapGroup } from "../models/map";
 import {
   calcChecksum8Bit,
+  createMapGroups,
   extractMaps,
   findPartNumber,
   getChecksum,
   getMapTablesAddress,
-  mapGroups,
+  isSupportedSize,
 } from "../utils/map-base";
-import { findRevLimiter, RevLimiter } from "../utils/rev-limiter";
-import { findAFMMaps } from "@/utils/afm";
+import { findRevLimiter } from "../utils/rev-limiter";
+import { findAFMMaps } from "../utils/afm";
 
 interface LoadedFile {
   name: string;
@@ -20,68 +21,81 @@ interface LoadedFile {
 }
 
 export const useMainStore = defineStore("main", () => {
-  const loadedBin = shallowRef<LoadedFile>(null);
+  const loadedBin = shallowRef<LoadedFile | null>(null);
+  const loadError = ref("");
   const ecuNumber = ref("");
   const checksumCurrent = ref("");
   const checksumNew = ref("");
   const openedMaps = shallowRef<EcuMap[]>([]);
-  const revLimiters = ref<RevLimiter[]>([]);
   const maps = shallowRef<EcuMap[]>([]);
   const addresses = ref<number[]>([]);
-  const groups = ref(mapGroups);
+  // ref() would unwrap EcuMap into a type that lacks its private members.
+  const mapGroups = ref(createMapGroups()) as unknown as Ref<MapGroup[]>;
 
+  const fileName = computed(() => loadedBin.value?.name ?? "");
+
+  /** Reads a ROM. On failure the previous ROM stays loaded and `loadError` says why. */
   const loadFile = (payload: { name: string; buffer: ArrayBuffer }) => {
+    const size = payload.buffer.byteLength;
+    if (!isSupportedSize(size)) {
+      loadError.value = `${payload.name}: unsupported size (${size} bytes). Expected a 32 KB or 64 KB ROM.`;
+      return false;
+    }
+
     const buffer8Bit = new Uint8Array(payload.buffer);
+    const bytes = Array.from(buffer8Bit);
+    const found = getMapTablesAddress(bytes);
+    if (found.length === 0) {
+      loadError.value = `${payload.name}: no map table found. Is this a Motronic 1.x ROM?`;
+      return false;
+    }
+
+    loadError.value = "";
     loadedBin.value = Object.freeze({
       buffer: payload.buffer,
       buffer8Bit,
-      bytes: Array.from(buffer8Bit),
+      bytes,
       name: payload.name,
     });
     ecuNumber.value = findPartNumber(buffer8Bit);
     checksumCurrent.value = getChecksum(buffer8Bit);
     checksumNew.value = calcChecksum8Bit(buffer8Bit);
-    addresses.value = getMapTablesAddress(loadedBin.value.bytes);
+    addresses.value = found;
 
-    maps.value = extractMaps(loadedBin.value.bytes, addresses.value);
-    maps.value.push(...findRevLimiter(buffer8Bit));
-    maps.value.push(...findAFMMaps(buffer8Bit, loadedBin.value.bytes));
+    const all = extractMaps(bytes, found);
+    all.push(...findRevLimiter(buffer8Bit));
+    all.push(...findAFMMaps(buffer8Bit, bytes));
+    maps.value = all;
     openedMaps.value = [];
-    groups.value.forEach((group) => {
-      group.items.splice(0, group.items.length);
-      const list: AsideMap[] = maps.value
+    mapGroups.value.forEach((group) => {
+      group.items = all
         .filter((map) => map.category === group.category)
-        .map((m) => ({
-          opened: false,
-          map: m,
-        }));
-
-      // list.sort((a, b) => a.map.name.localeCompare(b.map.name));
-
-      group.items.push(...list);
+        .map((map) => ({ opened: false, map }));
     });
+    return true;
   };
 
   const toggleMap = (item: AsideMap) => {
-    const maps = openedMaps.value;
+    const list = openedMaps.value.concat();
     item.opened = !item.opened;
-    const idx = maps.indexOf(item.map);
+    const idx = list.indexOf(item.map);
     if (idx === -1) {
-      maps.unshift(item.map);
+      list.unshift(item.map);
     } else {
-      maps.splice(idx, 1);
+      list.splice(idx, 1);
     }
-    openedMaps.value = maps.concat();
+    openedMaps.value = list;
   };
 
   return {
     // State
     loadedBin,
+    loadError,
+    fileName,
     ecuNumber,
     checksumCurrent,
     checksumNew,
     openedMaps,
-    revLimiters,
     maps,
     addresses,
     mapGroups,
