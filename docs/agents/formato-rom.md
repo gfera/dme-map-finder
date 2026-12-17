@@ -135,8 +135,11 @@ calculado (`7500000/(X*8)`).
 | `m43b18_661` (64K) | `04 18 07 04 44 97 A2` | no se detecta |
 
 En la de 64K el formato es otro y el cálculo da 66964. Además del filtro de 1000–12000 RPM, ahora se rechaza explícitamente ese layout: ni siquiera una
-coincidencia accidental con RPM plausibles debe activar la interpretación de 32K. El `97` en `+10` es el mismo valor que
-usa la `m43b18_982`, lo que sugiere que el limitador está ahí. Sin confirmar.
+coincidencia accidental con RPM plausibles debe activar la interpretación de 32K. La investigación posterior
+ubicó un lector en `0x32C4` y bloques de constantes en `0x4274` y `0x42B5`: la mantisa principal está en
+`+10` respecto de la firma, la alternativa en `+11` y el exponente en `+12`. El bit `0x4B` selecciona
+la alternativa; no está demostrado que sea histéresis. Ver
+[la evidencia y los límites de esta interpretación](investigacion-semantica.md#corte-de-rpm-y-la-supuesta-histéresis).
 
 ## AFM (caudalímetro)
 
@@ -150,7 +153,7 @@ Se exige un único bloque válido; si hay varios, no se elige arbitrariamente. A
 | Nombre en la app | Bytes | Contenido (inferido) |
 | --- | --- | --- |
 | AFM Scale Factor | 8 | mantisa de cada segmento |
-| AFM 2 | 8 | exponente de cada segmento, con signo (`FC` = −4) |
+| AFM Segment Exponents | 8 | exponente de cada segmento, con signo (`FC` = −4) |
 | AFM Voltage Transfer | 32 | curva fina dentro de un segmento |
 
 Las tres forman una única curva exponencial para los 256 valores del ADC:

@@ -1,8 +1,17 @@
+import { attachMapUsage } from "../utils/map-usage";
+import {
+  EditRequest,
+  EditPreview,
+  previewEdit as planEdit,
+  validateEditedRom,
+  exportEditedRom,
+} from "../utils/rom-editor";
 import { Ref, computed, ref, shallowRef } from "vue";
 import { defineStore } from "pinia";
 import { AsideMap, EcuMap, MapGroup } from "../models/map";
 import {
   calcChecksum8Bit,
+  findPointerTables,
   createMapGroups,
   extractMaps,
   findPartNumber,
@@ -23,6 +32,21 @@ interface LoadedFile {
 export const useMainStore = defineStore("main", () => {
   const loadedBin = shallowRef<LoadedFile | null>(null);
   const loadError = ref("");
+  const workingBytes = shallowRef<Uint8Array>(new Uint8Array());
+  const history = shallowRef<EditPreview[]>([]);
+  const future = shallowRef<EditPreview[]>([]);
+  const changes = computed(() => {
+    const original = loadedBin.value?.buffer8Bit;
+    return original
+      ? Array.from(workingBytes.value).flatMap((after, address) =>
+          after === original[address]
+            ? []
+            : [{ address, before: original[address], after }]
+        )
+      : [];
+  });
+  const canUndo = computed(() => history.value.length > 0);
+  const canRedo = computed(() => future.value.length > 0);
   const ecuNumber = ref("");
   const checksumCurrent = ref("");
   const checksumNew = ref("");
@@ -42,7 +66,8 @@ export const useMainStore = defineStore("main", () => {
       return false;
     }
 
-    const buffer8Bit = new Uint8Array(payload.buffer);
+    const buffer = payload.buffer.slice(0);
+    const buffer8Bit = new Uint8Array(buffer);
     const bytes = Array.from(buffer8Bit);
     const found = getMapTablesAddress(bytes);
     if (found.length === 0) {
@@ -52,11 +77,14 @@ export const useMainStore = defineStore("main", () => {
 
     loadError.value = "";
     loadedBin.value = Object.freeze({
-      buffer: payload.buffer,
+      buffer,
       buffer8Bit,
       bytes,
       name: payload.name,
     });
+    workingBytes.value = buffer8Bit.slice();
+    history.value = [];
+    future.value = [];
     ecuNumber.value = findPartNumber(buffer8Bit);
     checksumCurrent.value = getChecksum(buffer8Bit);
     checksumNew.value = calcChecksum8Bit(buffer8Bit);
@@ -65,6 +93,8 @@ export const useMainStore = defineStore("main", () => {
     const all = extractMaps(bytes, found);
     all.push(...findRevLimiter(buffer8Bit));
     all.push(...findAFMMaps(buffer8Bit));
+    const table = findPointerTables(bytes)[0];
+    if (table) attachMapUsage(all, bytes, table);
     maps.value = all;
     openedMaps.value = [];
     mapGroups.value.forEach((group) => {
@@ -73,6 +103,76 @@ export const useMainStore = defineStore("main", () => {
         .map((map) => ({ opened: false, map }));
     });
     return true;
+  };
+
+  const refresh = (bytes: Uint8Array) => {
+    workingBytes.value = bytes;
+    // Refresh through the same reactive objects used by open tabs and the sidebar.
+    mapGroups.value.forEach((group) =>
+      group.items.forEach(({ map }) => map.refresh(bytes))
+    );
+    checksumNew.value = calcChecksum8Bit(bytes);
+  };
+  const previewEdit = (request: EditRequest) => {
+    const map = maps.value.find(
+      (map) => map.dataAddress === request.dataAddress
+    );
+    if (!map || !loadedBin.value)
+      throw new Error("Select a map from the loaded ROM.");
+    const preview = planEdit(workingBytes.value, map, request);
+    const candidate = workingBytes.value.slice();
+    preview.changes.forEach(({ address, after }) => {
+      candidate[address] = after;
+    });
+    validateEditedRom(loadedBin.value.buffer8Bit, candidate, maps.value);
+    return preview;
+  };
+  const applyEdit = (request: EditRequest) => {
+    const preview = previewEdit(request);
+    if (!preview.changes.length) return;
+    const bytes = workingBytes.value.slice();
+    preview.changes.forEach(({ address, after }) => {
+      bytes[address] = after;
+    });
+    history.value = [...history.value, preview];
+    future.value = [];
+    refresh(bytes);
+  };
+  const undo = () => {
+    const edit = history.value.at(-1);
+    if (!edit) return;
+    const bytes = workingBytes.value.slice();
+    edit.changes.forEach(({ address, before }) => {
+      bytes[address] = before;
+    });
+    history.value = history.value.slice(0, -1);
+    future.value = [...future.value, edit];
+    refresh(bytes);
+  };
+  const redo = () => {
+    const edit = future.value.at(-1);
+    if (!edit) return;
+    const bytes = workingBytes.value.slice();
+    edit.changes.forEach(({ address, after }) => {
+      bytes[address] = after;
+    });
+    future.value = future.value.slice(0, -1);
+    history.value = [...history.value, edit];
+    refresh(bytes);
+  };
+  const resetEdits = () => {
+    if (!loadedBin.value) return;
+    history.value = [];
+    future.value = [];
+    refresh(loadedBin.value.buffer8Bit.slice());
+  };
+  const exportRom = () => {
+    if (!loadedBin.value) throw new Error("Open a ROM first.");
+    return exportEditedRom(
+      loadedBin.value.buffer8Bit,
+      workingBytes.value,
+      maps.value
+    );
   };
 
   const toggleMap = (item: AsideMap) => {
@@ -87,7 +187,36 @@ export const useMainStore = defineStore("main", () => {
     openedMaps.value = list;
   };
 
+  /** Close tabs in visual order while preserving the original map identities. */
+  const closeTabs = (side: "all" | "left" | "right", anchor?: EcuMap) => {
+    const index = anchor ? openedMaps.value.indexOf(anchor) : -1;
+    if (side !== "all" && index < 0) return;
+    const closing = new Set(
+      side === "all"
+        ? openedMaps.value
+        : side === "left"
+        ? openedMaps.value.slice(0, index)
+        : openedMaps.value.slice(index + 1)
+    );
+    mapGroups.value.forEach((group) =>
+      group.items.forEach((item) => {
+        if (closing.has(item.map)) item.opened = false;
+      })
+    );
+    openedMaps.value = openedMaps.value.filter((map) => !closing.has(map));
+  };
+
   return {
+    closeTabs,
+    changes,
+    canUndo,
+    canRedo,
+    previewEdit,
+    applyEdit,
+    undo,
+    redo,
+    resetEdits,
+    exportRom,
     // State
     loadedBin,
     loadError,

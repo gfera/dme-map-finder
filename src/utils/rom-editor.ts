@@ -1,0 +1,202 @@
+import { EcuMap, MapAxis } from "../models/map";
+import { readMapLayout } from "./map-structure";
+import { CBase } from "./unit-converters";
+import {
+  calcChecksum8Bit,
+  checksumLocation,
+  getMapTablesAddress,
+} from "./map-base";
+import { findAFMMaps } from "./afm";
+import { findRevLimiter } from "./rev-limiter";
+
+export interface ByteChange {
+  address: number;
+  before: number;
+  after: number;
+}
+export interface EditRequest {
+  dataAddress: number;
+  index: number;
+  value: number;
+  format: "raw" | "converted";
+  axis?: "x" | "y";
+}
+export interface EditPreview {
+  changes: ByteChange[];
+  storedValue: number;
+  label: string;
+}
+
+const nearestCode = (
+  value: number,
+  convert: (raw: number) => number,
+  current: number,
+  max = 255
+) => {
+  const codes = Array.from({ length: max + 1 }, (_, code) => ({
+    code,
+    value: convert(code),
+  })).filter((v) => Number.isFinite(v.value));
+  const values = codes.map((v) => v.value);
+  if (value < Math.min(...values) || value > Math.max(...values))
+    throw new Error(
+      `Value is outside the representable range (${Math.min(
+        ...values
+      )}–${Math.max(...values)}).`
+    );
+  return codes.reduce((best, next) => {
+    const difference =
+      Math.abs(next.value - value) - Math.abs(best.value - value);
+    return difference < 0 || (difference === 0 && next.code === current)
+      ? next
+      : best;
+  }).code;
+};
+const decoded = (deltas: number[]) =>
+  deltas.map((_, i) => 256 - deltas.slice(i).reduce((a, b) => a + b, 0));
+
+/** Only map payloads or real axis deltas can be addressed by an edit request. */
+export const previewEdit = (
+  bytes: Uint8Array,
+  map: EcuMap,
+  request: EditRequest
+): EditPreview => {
+  const { index, value, format } = request;
+  if (!Number.isFinite(value)) throw new Error("Enter a finite number.");
+  const axis: MapAxis | null = request.axis
+    ? request.axis === "x"
+      ? map.xAxis
+      : map.yAxis
+    : map.baseAxisMap;
+  if (request.axis && (!axis?.rawValues.length || map.isAxis))
+    throw new Error("This axis has no stored breakpoints.");
+  const address = axis ? axis.address + 2 : map.dataAddress;
+  const count = axis ? axis.count : map.rawValues.length;
+  if (!Number.isInteger(index) || index < 0 || index >= count)
+    throw new Error("Cell index is outside the table.");
+  const raw = Array.from(bytes.slice(address, address + count));
+  const converter =
+    axis?.descriptor?.converter ?? (axis ? CBase : map.converter);
+  let storedValue = value;
+  if (format === "raw") {
+    if (!Number.isInteger(value) || value < 0 || value > 255)
+      throw new Error("A raw byte must be an integer from 0 to 255.");
+    raw[index] = value;
+  } else {
+    if (converter.name === "Unknown")
+      throw new Error("Physical units are unknown. Edit raw bytes instead.");
+    if (axis) {
+      const points = decoded(raw);
+      points[index] = nearestCode(
+        value,
+        converter.converter,
+        points[index],
+        256
+      );
+      storedValue = converter.converter(points[index]);
+      for (let i = 0; i < count; i++)
+        raw[i] = (i + 1 < count ? points[i + 1] : 256) - points[i];
+    } else {
+      raw[index] = nearestCode(value, converter.converter, raw[index]);
+      storedValue = converter.converter(raw[index]);
+    }
+  }
+  if (raw.some((v) => !Number.isInteger(v) || v < 0 || v > 255))
+    throw new Error(
+      "Axis breakpoints must stay in ascending order and fit unsigned byte deltas."
+    );
+  if (!axis && !Number.isFinite(converter.converter(raw[index]))) {
+    throw new Error("This raw byte has no finite converted value.");
+  }
+  if (axis) {
+    const sum = raw.reduce((a, b) => a + b, 0);
+    if (sum <= 0 || sum > 256)
+      throw new Error("Axis delta sum must be between 1 and 256.");
+  }
+  return {
+    changes: raw.flatMap((after, i) =>
+      after === bytes[address + i]
+        ? []
+        : [{ address: address + i, before: bytes[address + i], after }]
+    ),
+    storedValue,
+    label: `${map.name}${
+      request.axis ? ` / ${request.axis.toUpperCase()} axis` : ""
+    } / cell ${index + 1}`,
+  };
+};
+
+export const validateEditedRom = (
+  original: Uint8Array,
+  candidate: Uint8Array,
+  maps: EcuMap[]
+) => {
+  if (original.length !== candidate.length)
+    throw new Error("ROM size changed.");
+  const allowed = new Set<number>();
+  for (const map of maps) {
+    for (let i = 0; i < map.rawValues.length; i++)
+      allowed.add(map.dataAddress + i);
+    for (const axis of [map.xAxis, map.yAxis]) {
+      for (let i = 0; i < axis.rawValues.length; i++)
+        allowed.add(axis.address + 2 + i);
+    }
+  }
+  for (let i = 0; i < original.length; i++) {
+    if (original[i] !== candidate[i] && !allowed.has(i))
+      throw new Error(
+        `Change outside calibration data at 0x${i.toString(16)}.`
+      );
+  }
+  const before = getMapTablesAddress(original);
+  const after = getMapTablesAddress(candidate);
+  if (!before.length || before.join() !== after.join())
+    throw new Error(
+      "The edit would invalidate map boundaries or pointer-table detection."
+    );
+  for (const map of maps.filter((map) => map.structureEvidence)) {
+    const i = before.indexOf(map.address);
+    const layout = readMapLayout(
+      candidate,
+      map.address,
+      i + 1 < before.length ? before[i + 1] - map.address : Infinity
+    );
+    if (
+      !layout ||
+      layout.xCount !== map.xAxis.count ||
+      layout.yCount !== map.yAxis.count
+    ) {
+      throw new Error(
+        "The edit would change the inferred dimensions of a calibration table."
+      );
+    }
+  }
+  for (const detect of [findAFMMaps, findRevLimiter]) {
+    if (
+      detect(original)
+        .map((m) => m.dataAddress)
+        .join() !==
+      detect(candidate)
+        .map((m) => m.dataAddress)
+        .join()
+    )
+      throw new Error(
+        "The edit would invalidate an AFM curve or RPM threshold. Keep the supported format and plausible range."
+      );
+  }
+};
+
+/** A new file, with the supported checksum written big-endian. Never mutates input. */
+export const exportEditedRom = (
+  original: Uint8Array,
+  working: Uint8Array,
+  maps: EcuMap[]
+): ArrayBuffer => {
+  validateEditedRom(original, working, maps);
+  const result = new Uint8Array(working);
+  const checksum = parseInt(calcChecksum8Bit(result), 16);
+  const at = checksumLocation(result);
+  result[at] = checksum >> 8;
+  result[at + 1] = checksum & 255;
+  return result.buffer;
+};

@@ -56,8 +56,8 @@ soporte en [formato-rom.md](formato-rom.md#tabla-de-punteros).
 | --- | --- | --- |
 | 1 | X = RPM de ≥ 16 valores, sin Y | `Advance WOT` o `Fuel WOT` si encaja el rango; si no, `Unknown`. Exporta el eje |
 | 2 | RPM × carga, X de 12 a 16, Y de 6 a 16, máximo crudo < 250 | `Advance` o `Fuel` si encaja el rango; si no, `Unknown`. `Low` si la carga mínima es < 3 ms, si no `High`. Exporta ambos ejes |
-| 3 | X = CTS de 4 valores, crudos entre 60 y 150 | `Idle speed` |
-| 4 | RPM × IAT con rango de AFR | `Fuel Enrichment vs IAT` |
+| 3 | X = CTS de 4 valores, sin Y, crudos entre 60 y 150 | `Idle speed` |
+| 4 | RPM × IAT con rango exclusivo de AFR | `Fuel Enrichment vs IAT`; si también encaja avance, Unknown crudo y ambiguo |
 | 5 | RPM × voltaje | `Ignition Dwell` |
 | 6 | El nombre del descriptor contiene "linearization" o "constant" | categoría Sensors |
 | – | Ninguna | `Unknown`, con nombre `12x7 RPM vs Load` o `4x1 Unknown 0x9d` |
@@ -71,6 +71,42 @@ y los creados con `fromValues` no reciben evidencia de estructura de punteros (`
 
 Los ejes heredan la categoría del mapa padre. Por eso el grupo "Map Axis" siempre queda vacío y el panel
 lo oculta, pero en el XDF cada tabla de eje figura también en esa categoría.
+
+## Interpretación y edición local
+
+`utils/map-info.ts` distingue estructura válida, hipótesis semántica y evidencia estática de firmware.
+Expone propósito, condiciones conocidas/desconocidas, unidades y entradas de temperatura; no usa
+porcentajes de confianza inventados. `applyFirmwareLabels` exige tamaño, firmas de wrapper/helper y
+consumidores, selectores resueltos y dimensiones CTS × IAT para etiquetar dos factores de encendido
+en firmware compatible con Bertone. No depende del nombre del archivo ni sólo de su número de ECU.
+No cambia conteos ni asigna unidades físicas a esos factores. El XDF incluye las mismas salvedades.
+
+`utils/rom-editor.ts` planifica cambios sólo dentro de datos/ejes detectados. Para valores convertidos
+busca el byte representable más cercano (prefiere el byte actual en empates); no evalúa fórmulas XDF.
+Un breakpoint se reconstruye desde deltas, se modifica y se vuelve a codificar. Un cambio interior
+puede afectar dos bytes; se conserva el orden y la suma válida. Los bytes crudos deben ser enteros
+0–255. Se revalidan tabla de punteros, AFM y limitadores antes de aplicar/exportar. AFM conserva los
+límites de monotonicidad y salto del detector; no permite cualquier curva arbitraria.
+
+El store conserva el original y una copia de trabajo. `previewEdit`/`applyEdit`, `undo`, `redo` y
+`resetEdits` mantienen transacciones de bytes. `refresh` actualiza valores a través de los objetos
+reactivos originales de `mapGroups`, preservando identidad de selección y clasificación durante la
+sesión (no se reclasifica una tabla al mover sus valores fuera de la heurística inicial).
+`exportRom` produce un ArrayBuffer nuevo, limita diferencias a datos/ejes y escribe checksum big-endian.
+Una carga fallida conserva también las ediciones; una carga exitosa reinicia historia y pestañas.
+
+`Map.vue` muestra interpretación y permite editar celdas/breakpoints con previsualización.
+`RomEdits.vue` muestra diferencias, historial y descarga. `Header.vue` pide descartar explícitamente
+las ediciones antes de abrir otra ROM; `beforeunload` protege la sesión con cambios. Descargar no
+borra la historia ni cambia el archivo base de comparación.
+
+`firmware-usage.ts` / `i8051.ts` recuperan caminos de selectores compatibles con codificación
+almacenada y alternativas de otras listas; `map-usage.ts` conecta el resultado al store sin filtrar
+mapas. Si falla el análisis opcional, la carga y edición siguen disponibles. `map-runtime.ts` agrega
+condiciones locales de ramas Bertone sólo con firmas de código revisadas. No es emulación ni prueba
+formal de mapas sin uso. Ver límites y ejemplos en [investigacion-semantica.md](investigacion-semantica.md#selección-de-mapas-y-codificación-segunda-investigación-2026-12-17).
+La UI distingue la confianza en el propósito de la evidencia de selección, muestra referencias y
+permite navegar a alternativas usando el `AsideMap` original. Los metadatos se incluyen también en XDF.
 
 ## Estado
 
@@ -89,6 +125,9 @@ Un solo store, `useMainStore`.
   Ambos filtros se reinician al cargar otra ROM.
 - `Main.vue`: resumen de ROM, estado de checksum y pestañas cerrables. Guarda sólo la dirección activa;
   abrir un mapa ya abierto enfoca su pestaña. Cerrar busca el objeto original por identidad.
+  Cada pestaña ofrece `UContextMenu`: cerrar todas, a la derecha o a la izquierda según el orden visual.
+  `store.closeTabs` conserva los objetos originales, sincroniza `item.opened` y no afecta ediciones.
+  Si desaparece la pestaña activa, se muestra la primera que queda. Los lados vacíos se deshabilitan.
 - `Map.vue`: tabla por columnas, encabezados fijos, heatmap opcional y botones Converted/Raw explícitos.
   Los ejes siempre muestran valores convertidos. Las etiquetas de pantalla completan metadatos heredados
   de ignition (°BTDC), RPM (rpm) y AFR, sin cambiar las ecuaciones ni los metadatos XDF.

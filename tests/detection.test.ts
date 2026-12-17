@@ -94,6 +94,25 @@ describe("map boundaries and classification", () => {
     expect(map.name).toBe("16x1 RPM");
   });
 
+  it("does not classify a coolant surface as an idle-speed curve", () => {
+    const bytes = [0x38, 4, 10, 10, 10, 100, 0x37, 2, 10, 100];
+    bytes.push(...Array(8).fill(120));
+    const map = EcuMap.detect(0, bytes, bytes.length);
+    expect(map.isValid).toBe(true);
+    expect(map.category).toBe(MapCategories.Unknown);
+    expect(map.name).toBe("4x2 CTS vs IAT");
+  });
+
+  it("keeps ambiguous RPM/IAT values raw instead of asserting AFR", () => {
+    const bytes = [0x3b, 2, 10, 100, 0x37, 2, 10, 100, 90, 90, 90, 90];
+    const map = EcuMap.detect(0, bytes, bytes.length);
+    expect(map.isValid).toBe(true);
+    expect(map.classificationAmbiguous).toBe(true);
+    expect(map.category).toBe(MapCategories.Unknown);
+    expect(map.values).toEqual(map.rawValues);
+    expect(map.converter.xdfconverter).toBe("X");
+  });
+
   it.each([0x38, 0x9d])(
     "does not call a non-RPM axis WOT (%i)",
     (descriptor) => {

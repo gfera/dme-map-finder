@@ -77,7 +77,7 @@ export const CAFR = new UnitConverter(
   "AFR",
   (v: number) => parseFloat((1881.6 / v).toFixed(1)),
   "1881.6/X",
-  "λ"
+  "AFR"
 );
 
 export const CAirMass = new UnitConverter(

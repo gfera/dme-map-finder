@@ -3,7 +3,8 @@
 SPA sin backend (Vue 3, Vite, Pinia, Nuxt UI 4, Tailwind 4). **El runtime y gestor de paquetes es bun, y sólo bun.** Abre el volcado de ROM (`.bin`) de una
 centralita Bosch Motronic 1.x de BMW (motores M42/M43), localiza sus tablas de calibración
 ("mapas"), las clasifica (avance, inyección, ralentí, AFM, corte de RPM), las muestra y exporta una
-definición XDF para TunerPro. No modifica la ROM.
+definición XDF para TunerPro. Permite editar una copia en memoria y descargar una ROM nueva con checksum
+actualizado; nunca sobrescribe el archivo original.
 
 Producción: <https://gfera.github.io/dme-map-finder/> (GitHub Pages).
 

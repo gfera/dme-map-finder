@@ -25,43 +25,53 @@
             variant="subtle"
           >
             {{
-              checksumMatches ? "Checksum matches" : "Checksum mismatch"
+              store.changes.length
+                ? "Checksum updates on save"
+                : checksumMatches
+                  ? "Checksum matches"
+                  : "Checksum mismatch"
             }}
           </UBadge><small>Stored {{ store.checksumCurrent }} · Calculated
             {{ store.checksumNew }}</small>
         </div>
       </section>
+      <RomEdits />
       <div
         v-if="store.openedMaps.length"
         class="map-tabs"
         aria-label="Open maps"
       >
-        <div
+        <UContextMenu
           v-for="map in store.openedMaps"
           :key="map.dataAddress"
-          class="map-tab"
-          :class="{ selected: activeMap === map }"
+          :items="tabMenuItems(map)"
         >
-          <button
-            :aria-pressed="activeMap === map"
-            @click="activeAddress = map.dataAddress"
+          <div
+            class="map-tab"
+            :class="{ selected: activeMap === map }"
           >
-            {{ map.name }}<small>{{ map.dataAddressString }}</small>
-          </button>
-          <button
-            class="close-tab"
-            :aria-label="`Close ${map.name} ${map.dataAddressString}`"
-            @click="closeMap(map)"
-          >
-            ×
-          </button>
-        </div>
+            <button
+              :aria-pressed="activeMap === map"
+              @click="activeAddress = map.dataAddress"
+            >
+              {{ map.name }}<small>{{ map.dataAddressString }}</small>
+            </button>
+            <button
+              class="close-tab"
+              :aria-label="`Close ${map.name} ${map.dataAddressString}`"
+              @click="closeMap(map)"
+            >
+              ×
+            </button>
+          </div>
+        </UContextMenu>
       </div>
       <div class="workspace-content">
         <Map
           v-if="activeMap"
           :key="activeMap.dataAddress"
           :map="activeMap"
+          @select-address="selectAddress"
         />
         <section
           v-else
@@ -93,7 +103,7 @@
             }}
           </p>
           <div class="empty-features">
-            <span>01 / Discover maps</span><span>02 / Inspect values</span><span>03 / Export to TunerPro</span>
+            <span>01 / Discover maps</span><span>02 / Inspect values</span><span>03 / Edit & save ROM</span>
           </div>
           <small>Your ROM stays on this device. The original file is never
             modified.</small>
@@ -112,11 +122,13 @@
 </template>
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
+import UContextMenu from "@nuxt/ui/components/ContextMenu.vue";
 import UBadge from "@nuxt/ui/components/Badge.vue";
 import { useMainStore } from "@/store";
 import type { AsideMap, EcuMap } from "@/models/map";
 import Map from "./Map.vue";
 import Aside from "./Aside.vue";
+import RomEdits from "./RomEdits.vue";
 const store = useMainStore();
 const activeAddress = ref<number>();
 const activeMap = computed(
@@ -137,6 +149,25 @@ const selectMap = (item: AsideMap) => {
   if (!item.opened) store.toggleMap(item);
   activeAddress.value = item.map.dataAddress;
 };
+const selectAddress = (address: number) => {
+  const item = store.mapGroups
+    .flatMap((group) => group.items)
+    .find((item) => item.map.dataAddress === address);
+  if (item) selectMap(item);
+};
+const tabMenuItems = (map: EcuMap) => [
+  { label: "Close all tabs", onSelect: () => store.closeTabs("all") },
+  {
+    label: "Close tabs to the right",
+    disabled: store.openedMaps.indexOf(map) === store.openedMaps.length - 1,
+    onSelect: () => store.closeTabs("right", map),
+  },
+  {
+    label: "Close tabs to the left",
+    disabled: store.openedMaps.indexOf(map) === 0,
+    onSelect: () => store.closeTabs("left", map),
+  },
+];
 const closeMap = (map: EcuMap) => {
   const item = store.mapGroups
     .flatMap((group) => group.items)

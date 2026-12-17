@@ -1,3 +1,5 @@
+import type { MapUsage } from "../utils/map-usage";
+import type { MapInterpretation } from "../utils/map-info";
 import { findDescriptor, MapDescriptor } from "../utils/map-descriptors";
 import {
   CAFR,
@@ -80,6 +82,15 @@ export class MapAxis {
     return toHex4(this.address);
   }
 
+  refresh(bytes: ArrayLike<number>) {
+    if (!this.rawValues.length) return;
+    this.rawValues = Array.from(
+      { length: this.count },
+      (_, i) => bytes[this.address + 2 + i]
+    );
+    this.calcValues();
+  }
+
   private calcValues() {
     // The axis is stored as deltas: value[i] = 256 - sum(raw[i..n-1])
     let sum = 0;
@@ -131,6 +142,9 @@ export interface CustomMapOptions {
  * - `fromValues`: for data that is not in the map table (rev limiter, AFM).
  */
 export class EcuMap {
+  public interpretation?: MapInterpretation;
+  public usage?: MapUsage;
+  public runtimeUse?: string;
   public dataAddress = 0;
   public xAxis: MapAxis = MapAxis.none();
   public yAxis: MapAxis = MapAxis.none();
@@ -225,6 +239,21 @@ export class EcuMap {
     return toHex4(this.dataAddress);
   }
 
+  /** Refresh values without reclassifying a user-edited table or replacing its identity. */
+  refresh(bytes: ArrayLike<number>) {
+    this.xAxis.refresh(bytes);
+    this.yAxis.refresh(bytes);
+    this.baseAxisMap?.refresh(bytes);
+    this.rawValues = Array.from(
+      { length: this.rawValues.length },
+      (_, i) => bytes[this.dataAddress + i]
+    );
+    this.values = this.baseAxisMap
+      ? [...this.baseAxisMap.values]
+      : this.rawValues.map(this.converter.converter);
+    this.updateRange();
+  }
+
   private readData(bytes: number[]) {
     const { xAxis, yAxis } = this;
     const dataSize = xAxis.count * yAxis.count;
@@ -285,6 +314,7 @@ export class EcuMap {
     const idleMap =
       xAxis.isCoolant &&
       xSize === 4 &&
+      ySize === 1 &&
       this.maxRawValue <= 150 &&
       this.minRawValue >= 60;
 
@@ -300,8 +330,11 @@ export class EcuMap {
       this.category = MapCategories.Idle;
       this.name = "Idle speed";
     } else if (xAxis.isRPM && yAxis.isIAT && this.couldBeFuel()) {
-      this.setAsFuelMap();
-      this.name = "Fuel Enrichment vs IAT";
+      this.classificationAmbiguous = this.couldBeIgnition();
+      if (!this.classificationAmbiguous) {
+        this.setAsFuelMap();
+        this.name = "Fuel Enrichment vs IAT";
+      }
     } else if (xAxis.isRPM && yAxis.descriptor?.name === "Volts") {
       this.category = MapCategories.Ignition;
       this.name = "Ignition Dwell";

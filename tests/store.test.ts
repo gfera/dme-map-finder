@@ -51,6 +51,52 @@ describe("main store", () => {
     expect(a.opened).toBe(false);
   });
 
+  it.each(["left", "right", "all"] as const)(
+    "closes %s tabs in visual order and can reopen them",
+    (side) => {
+      const store = useMainStore();
+      load(store, "bertone.bin");
+      const items = store.mapGroups.flatMap((g) => g.items).slice(0, 4);
+      items.forEach((item) => store.toggleMap(item));
+      const order = [...store.openedMaps];
+      const anchor = order[1];
+      store.closeTabs(side, anchor);
+      const expected =
+        side === "all"
+          ? []
+          : side === "left"
+          ? order.slice(1)
+          : order.slice(0, 2);
+      expect(store.openedMaps).toEqual(expected);
+      items.forEach((item) =>
+        expect(item.opened).toBe(expected.includes(item.map))
+      );
+      const closed = items.find((item) => !item.opened)!;
+      store.toggleMap(closed);
+      expect(store.openedMaps[0]).toBe(closed.map);
+      expect(closed.opened).toBe(true);
+    }
+  );
+
+  it("ignores a missing anchor and keeps ROM edits when closing all tabs", () => {
+    const store = useMainStore();
+    load(store, "bertone.bin");
+    const item = store.mapGroups.flatMap((g) => g.items)[0];
+    store.toggleMap(item);
+    store.closeTabs("left");
+    expect(store.openedMaps).toHaveLength(1);
+    store.applyEdit({
+      dataAddress: 0x5743,
+      index: 0,
+      value: 48,
+      format: "raw",
+    });
+    store.closeTabs("all");
+    expect(store.openedMaps).toHaveLength(0);
+    expect(store.changes).toHaveLength(1);
+    expect(store.canUndo).toBe(true);
+  });
+
   it.each([0, 1024, 0x8001, 2_000_000])(
     "rejects a file of %i bytes and keeps the ROM",
     (size) => {

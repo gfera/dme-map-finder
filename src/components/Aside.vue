@@ -38,6 +38,40 @@
         {{ group.name }}
       </option>
     </select>
+    <label
+      class="filter-label"
+      for="map-kind"
+    >Show</label>
+    <select
+      id="map-kind"
+      v-model="kind"
+      class="category-select"
+    >
+      <option value="">
+        All tables
+      </option>
+      <option value="calibration">
+        Calibration data (exclude axes)
+      </option>
+      <option value="temperature">
+        Temperature related
+      </option>
+      <option value="linked">
+        Firmware-linked purpose
+      </option>
+      <option value="unknown">
+        Unknown output units
+      </option>
+      <option value="coding">
+        Coding path found
+      </option>
+      <option value="other-coding">
+        Other coding branch
+      </option>
+      <option value="axis">
+        Axis breakpoints
+      </option>
+    </select>
     <div class="map-list">
       <section
         v-for="group in groups"
@@ -58,7 +92,16 @@
           :aria-pressed="activeAddress === item.map.dataAddress"
           @click="$emit('select', item)"
         >
-          <span>{{ item.map.name }}</span><small>{{ item.map.dataAddressString }}
+          <span>{{ item.map.name
+          }}<small class="map-confidence">{{ getMapInfo(item.map).confidence
+          }}{{
+            temperatureInputs(item.map).length ? " · Temperature" : ""
+          }}</small><small
+            v-if="item.map.usage"
+            class="map-confidence"
+          >{{
+            getMapInfo(item.map).selectionLabel
+          }}</small></span><small>{{ item.map.dataAddressString }}
             <span
               v-if="item.opened"
               aria-label="Open"
@@ -89,17 +132,20 @@ import { computed, ref, watch } from "vue";
 import UInput from "@nuxt/ui/components/Input.vue";
 import UBadge from "@nuxt/ui/components/Badge.vue";
 import { useMainStore } from "@/store";
+import { getMapInfo, temperatureInputs } from "@/utils/map-info";
 import type { AsideMap } from "@/models/map";
 defineProps<{ activeAddress?: number }>();
 defineEmits<{ select: [item: AsideMap] }>();
 const store = useMainStore();
 const search = ref("");
 const category = ref("");
+const kind = ref("");
 watch(
   () => store.loadedBin,
   () => {
     search.value = "";
     category.value = "";
+    kind.value = "";
   }
 );
 const availableGroups = computed(() =>
@@ -110,11 +156,28 @@ const groups = computed(() =>
     .filter((group) => !category.value || group.name === category.value)
     .map((group) => ({
       name: group.name,
-      items: group.items.filter(({ map }) =>
-        `${map.name} ${map.dataAddressString}`
-          .toLowerCase()
-          .includes(search.value.trim().toLowerCase())
-      ),
+      items: group.items.filter(({ map }) => {
+        const info = getMapInfo(map);
+        const matchesKind =
+          !kind.value ||
+          (kind.value === "coding" &&
+            map.usage?.selection.status === "active") ||
+          (kind.value === "other-coding" &&
+            map.usage?.selection.status === "inactive-variant") ||
+          (kind.value === "calibration" && !map.isAxis) ||
+          (kind.value === "axis" && map.isAxis) ||
+          (kind.value === "temperature" && info.temperatures.length > 0) ||
+          (kind.value === "linked" && info.confidence === "Firmware-linked") ||
+          (kind.value === "unknown" && map.converter.name === "Unknown");
+        return (
+          matchesKind &&
+          `${map.name} ${map.dataAddressString} ${map.xAxis.label} ${
+            map.yAxis.label
+          } ${info.temperatures.join(" ")} ${info.unit}`
+            .toLowerCase()
+            .includes(search.value.trim().toLowerCase())
+        );
+      }),
     }))
     .filter((group) => group.items.length)
 );

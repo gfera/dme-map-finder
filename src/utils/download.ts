@@ -1,5 +1,9 @@
 /** Offers `content` to the user as a file download. */
-export const downloadFile = (name: string, content: string, type: string) => {
+export const downloadFile = (
+  name: string,
+  content: string | ArrayBuffer,
+  type: string
+) => {
   const url = URL.createObjectURL(new Blob([content], { type }));
   const link = document.createElement("a");
   link.href = url;

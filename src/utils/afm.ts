@@ -58,7 +58,7 @@ export const findAFMMaps = (buffer: Uint8Array): EcuMap[] => {
   const first = blocks[0].address;
   const tables = [
     { name: "AFM Scale Factor", address: first, size: 8 },
-    { name: "AFM 2", address: first + 8, size: 8 },
+    { name: "AFM Segment Exponents", address: first + 8, size: 8 },
     { name: "AFM Voltage Transfer", address: first + 16, size: 32 },
   ];
 

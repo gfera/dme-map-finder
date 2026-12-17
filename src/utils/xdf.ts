@@ -1,3 +1,4 @@
+import { getMapInfo, mapUnit } from "./map-info";
 import { EcuMap, MapAxis, MapCategories, MapGroup } from "../models/map";
 
 // Builds the TunerPro definition (XDF) of the maps found in a ROM.
@@ -82,6 +83,7 @@ const dataBlock = (map: EcuMap) => {
       mmedmajorstridebits: 0,
       mmedminorstridebits: 0,
     }),
+    text("units", mapUnit(map)),
     text("decimalpl", 2),
     text("min", map.minValue),
     text("max", map.maxValue),
@@ -93,6 +95,13 @@ const dataBlock = (map: EcuMap) => {
 const tableBlock = (map: EcuMap) =>
   block("XDFTABLE", { uniqueid: map.dataAddressString, flags: "0x30" }, [
     text("title", map.name),
+    text(
+      "description",
+      (() => {
+        const info = getMapInfo(map);
+        return `${info.confidence}. ${info.purpose} Activation: ${info.activation} Evidence: ${info.evidence} ${info.structure} Selection: ${info.selectionLabel}. ${info.selection} ${info.temperatureNote}`;
+      })()
+    ),
     // CATEGORYMEM numbers are 1-based, CATEGORY indexes are 0-based.
     empty("CATEGORYMEM", { index: 0, category: map.category + 1 }),
     ...(map.isAxis

@@ -1,3 +1,4 @@
+import { applyFirmwareLabels } from "./map-info";
 import { EcuMap, MapCategories, MapGroup } from "../models/map";
 import { findPattern } from "./misc";
 import { readMapLayout } from "./map-structure";
@@ -112,11 +113,12 @@ export const extractMaps = (bytes: number[], addresses: number[]) => {
     maps.push(map);
   }
 
+  applyFirmwareLabels(maps, bytes);
   return maps;
 };
 
 // Where the 16 bit checksum is stored. The part number follows it.
-const checksumLocation = (buffer: Uint8Array) =>
+export const checksumLocation = (buffer: Uint8Array) =>
   buffer.length > ROM_SIZE_32K ? 0xff00 : 0x1f00;
 
 const PART_NUMBER_LENGTH = 10;

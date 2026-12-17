@@ -15,9 +15,78 @@
         color="neutral"
         variant="outline"
       >
-        Read-only
+        {{ info.confidence }}
       </UBadge>
     </div>
+    <section
+      class="map-interpretation"
+      aria-label="Map interpretation"
+    >
+      <p><strong>Purpose:</strong> {{ info.purpose }}</p>
+      <p><strong>When it takes effect:</strong> {{ info.activation }}</p>
+      <p><strong>Output units:</strong> {{ info.unit }}</p>
+      <p v-if="info.temperatures.length">
+        <strong>Temperature inputs:</strong>
+        {{ info.temperatures.join(" + ") }}. {{ info.temperatureNote }}
+      </p>
+      <div class="map-usage">
+        <p>
+          <strong>Map selection: {{ info.selectionLabel }}</strong>
+        </p>
+        <p>{{ info.selection }}</p>
+        <details v-if="map.usage?.selection.slots.length">
+          <summary>Selector references and alternative tables</summary>
+          <p>
+            Static analysis follows a supported subset of 8051 code and assumes
+            the stored coding survives in RAM. In 32 KB dumps, CPU internal ROM
+            is missing and its helper calls are assumed to preserve lookup
+            state. A recovered call is evidence of a possible use, not a runtime
+            observation. Slot numbers start at zero; addresses below are ROM
+            file offsets.
+          </p>
+          <ul>
+            <li
+              v-for="slot in map.usage.selection.slots"
+              :key="`${slot.list}-${slot.slot}`"
+            >
+              List {{ hex(slot.list) }} · slot {{ slot.slot }} ·
+              {{
+                slot.active
+                  ? "coding-compatible path found"
+                  : "other coding branch"
+              }}
+              ·
+              {{
+                slot.callSites.length
+                  ? `lookup call(s): ${slot.callSites.map(hex).join(", ")}`
+                  : "lookup call not recovered"
+              }}
+            </li>
+          </ul>
+          <p v-if="alternatives.length">
+            Same selector role in other lists:
+          </p>
+          <div class="edit-actions">
+            <UButton
+              v-for="alternative in alternatives"
+              :key="alternative.dataAddress"
+              size="xs"
+              color="neutral"
+              variant="outline"
+              @click="$emit('select-address', alternative.dataAddress)"
+            >
+              {{ alternative.dataAddressString }} ·
+              {{ getMapInfo(alternative).selectionLabel }}
+            </UButton>
+          </div>
+        </details>
+      </div>
+      <details>
+        <summary>Identification evidence</summary>
+        <p>{{ info.structure }}</p>
+        <p>{{ info.evidence }}</p>
+      </details>
+    </section>
     <div class="grid-toolbar">
       <div>
         <strong>Table values</strong><span>{{
@@ -43,6 +112,7 @@
             :color="!showRaw ? 'primary' : 'neutral'"
             :variant="!showRaw ? 'solid' : 'ghost'"
             :aria-pressed="!showRaw"
+            :disabled="map.converter.name === 'Unknown'"
             @click="showRaw = false"
           >
             Converted
@@ -93,7 +163,17 @@
               :key="col"
               scope="col"
             >
-              {{ map.xAxis.values[col - 1] }}
+              <button
+                v-if="map.xAxis.rawValues.length"
+                class="cell-button"
+                :aria-label="`Edit X breakpoint ${col}`"
+                @click="startEdit(col - 1, 'x')"
+              >
+                {{ map.xAxis.values[col - 1] }}
+              </button>
+              <template v-else>
+                {{ map.xAxis.values[col - 1] }}
+              </template>
             </th>
           </tr>
         </thead>
@@ -103,19 +183,119 @@
             :key="row"
           >
             <th scope="row">
-              {{ map.yAxis.values[row - 1] ?? "—" }}
+              <button
+                v-if="map.yAxis.rawValues.length"
+                class="cell-button"
+                :aria-label="`Edit Y breakpoint ${row}`"
+                @click="startEdit(row - 1, 'y')"
+              >
+                {{ map.yAxis.values[row - 1] }}
+              </button>
+              <template v-else>
+                {{ map.yAxis.values[row - 1] ?? "—" }}
+              </template>
             </th>
             <td
               v-for="col in cols"
               :key="col"
               :style="cellStyle(row - 1, col - 1)"
             >
-              {{ getValue(row - 1, col - 1) }}
+              <button
+                class="cell-button"
+                :class="{ 'cell-edited': isEdited((col - 1) * rows + row - 1) }"
+                :aria-label="`Edit row ${row}, column ${col}: ${getValue(
+                  row - 1,
+                  col - 1
+                )}`"
+                @click="startEdit((col - 1) * rows + row - 1)"
+              >
+                {{ getValue(row - 1, col - 1) }}
+              </button>
             </td>
           </tr>
         </tbody>
       </table>
     </div>
+    <form
+      v-if="editing"
+      class="cell-editor"
+      @submit.prevent="apply"
+    >
+      <strong>{{
+                editing.axis
+                  ? `${editing.axis.toUpperCase()} breakpoint`
+                  : map.isAxis
+                    ? "Axis breakpoint"
+                    : "Table cell"
+              }}
+        {{ editing.index + 1 }}</strong>
+      <label for="edit-format">Format</label>
+      <select
+        id="edit-format"
+        :value="editing.format"
+        @change="
+          changeFormat(
+            ($event.target as HTMLSelectElement).value as 'raw' | 'converted'
+          )
+        "
+      >
+        <option value="raw">
+          Raw {{ editing.axis || map.isAxis ? "delta byte" : "byte" }}
+        </option>
+        <option
+          v-if="editConverterKnown"
+          value="converted"
+        >
+          Converted {{ editing.axis || map.isAxis ? "breakpoint" : "value" }}
+        </option>
+      </select>
+      <label for="edit-value">New value</label>
+      <input
+        id="edit-value"
+        v-model="editValue"
+        type="number"
+        step="any"
+        required
+      >
+      <p v-if="preview.result">
+        Stored value: <strong>{{ preview.result.storedValue }}</strong> ·
+        {{ preview.result.changes.length }} byte changes{{
+          Number(editValue) !== preview.result.storedValue
+            ? " · Rounded to the nearest representable value"
+            : ""
+        }}.
+      </p>
+      <p
+        v-if="preview.error"
+        role="alert"
+      >
+        {{ preview.error }}
+      </p>
+      <p v-if="editing.axis || map.isAxis">
+        Converted mode edits a breakpoint and re-encodes its neighboring deltas.
+        Raw mode changes a delta and can move several breakpoints.
+      </p>
+      <div class="edit-actions">
+        <UButton
+          type="submit"
+          :disabled="!preview.result?.changes.length"
+        >
+          Apply value
+        </UButton><UButton
+          color="neutral"
+          variant="ghost"
+          @click="editing = null"
+        >
+          Cancel
+        </UButton>
+      </div>
+    </form>
+    <p
+      v-if="editMessage"
+      role="status"
+    >
+      {{ editMessage }}
+    </p>
     <div class="grid-legend">
       <span>{{ rows * cols }} values <span class="footer-divider">/</span>
         {{ showRaw ? "Raw bytes" : valueUnit }}</span><span
@@ -133,8 +313,11 @@
         <p>Start of the map structure in the ROM.</p>
       </div>
       <div>
-        <span class="eyebrow">EXPORT READY</span><strong>TunerPro XDF</strong>
-        <p>Export includes all detected maps and axes.</p>
+        <span class="eyebrow">EDIT VALUES</span><strong>Click a cell or breakpoint</strong>
+        <p>
+          Apply, review the changed bytes, then save a ROM copy. Labels and
+          units may remain estimates.
+        </p>
       </div>
     </div>
   </article>
@@ -143,19 +326,103 @@
 import { computed, ref } from "vue";
 import UButton from "@nuxt/ui/components/Button.vue";
 import UBadge from "@nuxt/ui/components/Badge.vue";
+import { useMainStore } from "@/store";
+import { getMapInfo } from "@/utils/map-info";
+import type { EditRequest } from "@/utils/rom-editor";
 import type { EcuMap } from "@/models/map";
 const props = defineProps<{ map: EcuMap }>();
-// Display labels fill gaps in legacy converter metadata without changing XDF formulas.
-const valueUnit = computed(() => {
-  const converter = props.map.converter;
-  if (converter.name === "Ignition") return "°BTDC";
-  if (converter.name === "RPM") return "rpm";
-  if (converter.name === "AFR") return "AFR";
-  return converter.unit === "?" ? "Unknown unit" : converter.unit || "Unitless";
+defineEmits<{ "select-address": [address: number] }>();
+const hex = (address: number) => "0x" + address.toString(16).padStart(4, "0");
+const store = useMainStore();
+const alternatives = computed(() =>
+  store.mapGroups
+    .flatMap((group) => group.items)
+    .map(({ map }) => map)
+    .filter(
+      (map) =>
+        !map.isAxis && props.map.usage?.selection.siblings.includes(map.address)
+    )
+);
+const info = computed(() => getMapInfo(props.map));
+const valueUnit = computed(() => info.value.unit);
+const editing = ref<Omit<EditRequest, "value" | "dataAddress"> | null>(null);
+// Vue hands back a number, not a string, once the user types in a type="number" input.
+const editValue = ref<string | number>("");
+const editMessage = ref("");
+const editingAxis = computed(() =>
+  editing.value?.axis
+    ? editing.value.axis === "x"
+      ? props.map.xAxis
+      : props.map.yAxis
+    : props.map.baseAxisMap
+);
+const editConverterKnown = computed(() =>
+  editingAxis.value
+    ? !!editingAxis.value.descriptor?.converter
+    : props.map.converter.name !== "Unknown"
+);
+const startEdit = (index: number, axis?: "x" | "y") => {
+  const target = axis
+    ? axis === "x"
+      ? props.map.xAxis
+      : props.map.yAxis
+    : props.map.baseAxisMap;
+  const known = target
+    ? !!target.descriptor?.converter
+    : props.map.converter.name !== "Unknown";
+  const format = (axis ? known : !showRaw.value && known) ? "converted" : "raw";
+  editing.value = { index, axis, format };
+  editMessage.value = "";
+  editValue.value = String(
+    format === "raw"
+      ? (target ?? props.map).rawValues[index]
+      : (target ?? props.map).values[index]
+  );
+};
+const changeFormat = (format: "raw" | "converted") => {
+  if (!editing.value) return;
+  editing.value.format = format;
+  const target = editingAxis.value ?? props.map;
+  editValue.value = String(
+    (format === "raw" ? target.rawValues : target.values)[editing.value.index]
+  );
+};
+const request = (): EditRequest => {
+  if (!editing.value) throw new Error("Select a cell first.");
+  return {
+    ...editing.value,
+    dataAddress: props.map.dataAddress,
+    value:
+      String(editValue.value).trim() === "" ? NaN : Number(editValue.value),
+  };
+};
+const preview = computed(() => {
+  if (!editing.value) return {};
+  // Refresh previews after undo/redo as well as input changes.
+  void store.changes;
+  try {
+    return { result: store.previewEdit(request()) };
+  } catch (error) {
+    return { error: error instanceof Error ? error.message : "Invalid edit." };
+  }
 });
+const apply = () => {
+  try {
+    store.applyEdit(request());
+    editing.value = null;
+    editMessage.value =
+      "Value applied to the working ROM. Review changes before saving.";
+  } catch (error) {
+    editMessage.value = error instanceof Error ? error.message : "Edit failed.";
+  }
+};
+const isEdited = (index: number) =>
+  store.changes.some(
+    (change) => change.address === props.map.dataAddress + index
+  );
 const rows = computed(() => props.map.yAxis.count);
 const cols = computed(() => props.map.xAxis.count);
-const showRaw = ref(false);
+const showRaw = ref(props.map.converter.name === "Unknown");
 const heatmap = ref(true);
 const values = computed(() =>
   showRaw.value ? props.map.rawValues : props.map.values
