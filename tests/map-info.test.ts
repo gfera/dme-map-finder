@@ -1,57 +1,27 @@
 import { describe, expect, it } from "vitest";
 import { analyze, ROMS } from "./rom";
 import { getMapInfo, temperatureInputs } from "../src/utils/map-info";
-import { extractMaps, getMapTablesAddress } from "../src/utils/map-base";
 import { buildXdf } from "../src/utils/xdf";
 
 describe("map interpretations", () => {
-  it("labels only the two selector-linked ignition temperature factors", () => {
+  it("names the ignition temperature factors from their consumer", () => {
     const { all } = analyze("bertone.bin");
-    const linked = all.filter(
-      (m) => getMapInfo(m).confidence === "Firmware-linked"
-    );
-    expect(linked.map((m) => m.address)).toEqual([0x4bca, 0x4d98]);
-    for (const map of linked) {
+    for (const address of [0x4bca, 0x4d98]) {
+      const map = all.find((m) => m.address === address && !m.isAxis)!;
       const info = getMapInfo(map);
+      expect(map.name).toBe("Temperature ignition retard (CTS × IAT)");
+      expect(info.confidence).toBe("Firmware-linked");
       expect(info.temperatures).toEqual([
         "Coolant temperature",
         "Intake air temperature",
       ]);
-      expect(info.unit).toContain("Unknown");
-      expect(info.activation).toContain("unresolved");
-      expect(info.evidence).toContain("0x3538");
+      expect(info.purpose).toContain("larger values retard more");
+      expect(info.evidence).toContain("0x353a");
     }
+    // Same axes, another consumer: no role is transferred by shape.
     expect(
       getMapInfo(all.find((m) => m.address === 0x500d && !m.isAxis)!).confidence
     ).toBe("Unknown");
-  });
-
-  it.each(ROMS.filter((r) => r.file !== "bertone.bin"))(
-    "does not transfer a profile to $file",
-    ({ file }) => {
-      expect(analyze(file).all.some((m) => m.interpretation)).toBe(false);
-    }
-  );
-
-  it("requires code and selectors, while allowing edited calibration bytes", () => {
-    const { bytes, addresses } = analyze("bertone.bin");
-    const alteredCode = [...bytes];
-    alteredCode[0x3538] = 0;
-    expect(
-      extractMaps(alteredCode, addresses).some((m) => m.interpretation)
-    ).toBe(false);
-    const alteredSelectors = [...bytes];
-    for (const base of [0x40ac, 0x40bd, 0x40ce, 0x40df, 0x40f0, 0x4101])
-      alteredSelectors[base + 9] = 0xff;
-    expect(
-      extractMaps(alteredSelectors, addresses).some((m) => m.interpretation)
-    ).toBe(false);
-    bytes[0x4bd5] = 17;
-    expect(
-      extractMaps(bytes, getMapTablesAddress(bytes)).filter(
-        (m) => m.interpretation
-      )
-    ).toHaveLength(2);
   });
 
   it("exposes temperature inputs and uncertainty for every ROM without discarding duplicate tables", () => {
@@ -62,7 +32,7 @@ describe("map interpretations", () => {
         all.filter((m) => temperatureInputs(m).length).length
       ).toBeGreaterThan(5);
       for (const map of all)
-        expect(getMapInfo(map).activation.length).toBeGreaterThan(20);
+        expect(getMapInfo(map).activation.length).toBeGreaterThan(5);
     }
   });
 

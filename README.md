@@ -18,8 +18,8 @@ definition (`.xdf`). The original file is never overwritten and ROM data stays i
 - Review byte changes, undo/redo, and **Save ROM copy**. The download includes an updated checksum.
   Edits live in memory; save before closing. Opening another ROM asks before discarding edits.
 
-Most purpose labels remain estimates. Two Bertone-compatible CTS × IAT tables have a traced
-ignition-correction role, but their physical units and bank-selection conditions remain unresolved.
+Maps marked *Firmware-linked* are named after the code that uses them; the rest remain estimates from
+their shape and values. Nothing has been measured on an engine.
 The two 32 KB RPM records are not a confirmed cut/restart pair. The 64 KB checksum rule is supported
 by one available sample. See [the research notes](docs/agents/investigacion-semantica.md).
 

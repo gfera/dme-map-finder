@@ -1,5 +1,9 @@
 # Investigación semántica de las ROMs — 2026-12-17
 
+> Las dos primeras investigaciones dejaron abiertos el significado de los bits de estado, el signo de la
+> corrección CTS × IAT y el limitador de 64K. La
+> [tercera](#bits-de-estado-y-roles-tercera-investigación) los resuelve: donde difieran, vale esa sección.
+
 ## Resultado y alcance
 
 Se examinaron las cinco muestras, sus tablas, los selectores y consumidores concretos del firmware.
@@ -301,3 +305,46 @@ Para reproducir con límites, listas, slots, alternativas y condiciones:
 bun scripts/research-rom.ts tests/fixtures/bertone.bin
 bun run test tests/firmware-usage.test.ts tests/i8051.test.ts
 ```
+
+
+## Bits de estado y roles (tercera investigación)
+
+Método: seguir qué hace cada rutina con el valor leído y alinear esos consumidores entre las cinco ROMs.
+Es lectura de código; **nada se midió en un motor**.
+
+**Bits de estado.** El código que los escribe es idéntico byte a byte en las cinco:
+
+| Bit | Significado | Evidencia |
+| --- | --- | --- |
+| 45 | mariposa cerrada | RAM 30 (mariposa menos tope aprendido) < umbral RAM 31 |
+| 44 | plena carga | RAM 30 ≥ umbral RAM 32 |
+| 41 / 40 | arranque / inicialización | se apaga al superar las RPM de fin de arranque |
+| 3B / 38 | corte en retención pedido / activo | RPM contra la curva de reanudación |
+| 4D | relacionado con lambda; mantiene los mapas de carga parcial a plena carga | trazado en parte |
+
+Con esos bits fijos, las cinco ROMs leen lo mismo: 2x1 en arranque, 8x3/4x3 con mariposa cerrada, 16x1
+a plena carga y el par Low/High en carga parcial.
+
+**Suma del avance.** La subrutina (bertone `3716`) hace `ángulo = ángulo − raw + cero`: más raw es más avance.
+El producto CTS × IAT × peso se suma al ángulo, es decir, **retarda**.
+
+**Combustible.** El mapa principal multiplica la base por raw/128. Más raw es más rico.
+
+**Roles.** `map-roles.ts` los reconoce por las instrucciones alrededor del `LCALL`. Corrigen errores de la
+clasificación por rango:
+
+| ROM | Mapa | Antes | Es |
+| --- | --- | --- | --- |
+| 982 | `5DC8` | Fuel Low | avance principal de baja carga |
+| 982 / 318i | `51E3` / `5248` | Fuel WOT | peso del retardo por temperatura |
+| 661 | `5F56`, `6058` | sin nombre | avance principal con aire caliente / normal (interpola por IAT) |
+| 661 | `4FFB`, `50FD` | Advance Low / WOT | mapas de emergencia por falla del control de picado |
+
+**Falsos positivos.** El bit 0 del selector coincide con la dimensión detectada en todas las entradas. Sólo
+un mapa por ROM no está en ninguna lista, siempre 2x1 CTS con 128/128 (`4835`, `486C`, `4BBE`, `4B4E`, `4A7C`).
+En bertone, los 12x7/12x6 planos en 22 (`57F5`, `5860`, `5987`, `59F2`) son relleno de otras codificaciones.
+
+**Limitador de 64K.** El programa llama a la copia `3709` de la rutina de lectura, que no toca el bit 4B.
+Ese bit sólo se enciende con RPM y carga altas y sin pulsos en RAM A4 durante un tiempo: el límite más bajo
+es una protección por falta de señal de velocidad (muy probable), **no histéresis**. La codificación
+guardada (82) elige el bloque `42B5`: 6209 rpm, y 5419 rpm en esa falla.

@@ -57,7 +57,7 @@ export const attachRuntimeConditions = (
       )
     ) {
       map.runtimeUse =
-        "Recovered fuel path: slot 7 is read at 0x3aa8 when bit45=0, bit44=1 and bit4D=0. This bypasses the paired load tables. The WOT label is a hypothesis: the physical meanings of these bits have not been validated. Earlier routine-entry gates remain unresolved.";
+        "Recovered fuel path: slot 7 is read at 0x3aa8 when bit45=0, bit44=1 and bit4D=0. This bypasses the paired load tables. bit45 is closed throttle and bit44 full throttle; bit4D belongs to the lambda control.";
     } else if (
       slots.some(
         (slot) =>
@@ -77,7 +77,7 @@ export const attachRuntimeConditions = (
           slot === 0 ? "greater than" : "less than or equal to"
         } ${constant(
           6
-        )}. Some other coding branches also switch banks using bit75 and a comparison with @R1; that signal and the physical state bits remain unresolved. This is a local path condition, not proof of routine activation.`;
+        )}. Some other coding branches also switch banks using bit75 and a comparison with @R1; that signal remains unresolved.`;
     } else if (
       slots.some(
         (slot) =>
@@ -97,7 +97,7 @@ export const attachRuntimeConditions = (
           slot === 0 ? "greater than" : "less than or equal to"
         } ${constant(
           14
-        )}. Earlier state branches can bypass this path. The result passes through the centered correction helper 0x3716; the absolute-advance conversion remains a hypothesis.`;
+        )}. Start, closed throttle and full throttle bypass this path.`;
     } else if (
       slots.some(
         (slot) =>
@@ -108,7 +108,7 @@ export const attachRuntimeConditions = (
       )
     ) {
       map.runtimeUse =
-        "One recovered ignition path: bit39=0, bit41=0, bit45=0, bit3B=0, bit38=0, bit44=1 and bit4D=0 leads to slot 3 at 0x36a2, unless the earlier bit4F override diverts execution. This combines with a temperature correction before the centered helper 0x3716. WOT and absolute timing units remain hypotheses; physical state-bit meanings and routine-entry gates are unresolved.";
+        "One recovered ignition path: bit39=0, bit41=0, bit45=0, bit3B=0, bit38=0, bit44=1 and bit4D=0 leads to slot 3 at 0x36a2, unless the earlier bit4F override diverts execution. bit41 is start, bit45 closed throttle, bit44 full throttle, bit3B and bit38 overrun fuel cut.";
     }
     if (map.runtimeUse && map.usage.selection.status !== "active")
       map.runtimeUse =

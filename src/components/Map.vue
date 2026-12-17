@@ -25,67 +25,84 @@
       <p><strong>Purpose:</strong> {{ info.purpose }}</p>
       <p><strong>When it takes effect:</strong> {{ info.activation }}</p>
       <p><strong>Output units:</strong> {{ info.unit }}</p>
-      <p v-if="info.temperatures.length">
-        <strong>Temperature inputs:</strong>
-        {{ info.temperatures.join(" + ") }}. {{ info.temperatureNote }}
-      </p>
-      <div class="map-usage">
-        <p>
-          <strong>Map selection: {{ info.selectionLabel }}</strong>
+      <div
+        v-show="showDetails"
+        id="map-interpretation-details"
+        class="map-interpretation-details"
+      >
+        <p v-if="info.temperatures.length">
+          <strong>Temperature inputs:</strong>
+          {{ info.temperatures.join(" + ") }}. {{ info.temperatureNote }}
         </p>
-        <p>{{ info.selection }}</p>
-        <details v-if="map.usage?.selection.slots.length">
-          <summary>Selector references and alternative tables</summary>
+        <div class="map-usage">
           <p>
-            Static analysis follows a supported subset of 8051 code and assumes
-            the stored coding survives in RAM. In 32 KB dumps, CPU internal ROM
-            is missing and its helper calls are assumed to preserve lookup
-            state. A recovered call is evidence of a possible use, not a runtime
-            observation. Slot numbers start at zero; addresses below are ROM
-            file offsets.
+            <strong>Map selection: {{ info.selectionLabel }}</strong>
           </p>
-          <ul>
-            <li
-              v-for="slot in map.usage.selection.slots"
-              :key="`${slot.list}-${slot.slot}`"
-            >
-              List {{ hex(slot.list) }} · slot {{ slot.slot }} ·
-              {{
-                slot.active
-                  ? "coding-compatible path found"
-                  : "other coding branch"
-              }}
-              ·
-              {{
-                slot.callSites.length
-                  ? `lookup call(s): ${slot.callSites.map(hex).join(", ")}`
-                  : "lookup call not recovered"
-              }}
-            </li>
-          </ul>
-          <p v-if="alternatives.length">
-            Same selector role in other lists:
-          </p>
-          <div class="edit-actions">
-            <UButton
-              v-for="alternative in alternatives"
-              :key="alternative.dataAddress"
-              size="xs"
-              color="neutral"
-              variant="outline"
-              @click="$emit('select-address', alternative.dataAddress)"
-            >
-              {{ alternative.dataAddressString }} ·
-              {{ getMapInfo(alternative).selectionLabel }}
-            </UButton>
-          </div>
+          <p>{{ info.selection }}</p>
+          <details v-if="map.usage?.selection.slots.length">
+            <summary>Selector references and alternative tables</summary>
+            <p>
+              Static analysis follows a supported subset of 8051 code and assumes
+              the stored coding survives in RAM. In 32 KB dumps, CPU internal ROM
+              is missing and its helper calls are assumed to preserve lookup
+              state. A recovered call is evidence of a possible use, not a runtime
+              observation. Slot numbers start at zero; addresses below are ROM
+              file offsets.
+            </p>
+            <ul>
+              <li
+                v-for="slot in map.usage.selection.slots"
+                :key="`${slot.list}-${slot.slot}`"
+              >
+                List {{ hex(slot.list) }} · slot {{ slot.slot }} ·
+                {{
+                  slot.active
+                    ? "coding-compatible path found"
+                    : "other coding branch"
+                }}
+                ·
+                {{
+                  slot.callSites.length
+                    ? `lookup call(s): ${slot.callSites.map(hex).join(", ")}`
+                    : "lookup call not recovered"
+                }}
+              </li>
+            </ul>
+            <p v-if="alternatives.length">
+              Same selector role in other lists:
+            </p>
+            <div class="edit-actions">
+              <UButton
+                v-for="alternative in alternatives"
+                :key="alternative.dataAddress"
+                size="xs"
+                color="neutral"
+                variant="outline"
+                @click="$emit('select-address', alternative.dataAddress)"
+              >
+                {{ alternative.dataAddressString }} ·
+                {{ getMapInfo(alternative).selectionLabel }}
+              </UButton>
+            </div>
+          </details>
+        </div>
+        <details>
+          <summary>Identification evidence</summary>
+          <p>{{ info.structure }}</p>
+          <p>{{ info.evidence }}</p>
         </details>
       </div>
-      <details>
-        <summary>Identification evidence</summary>
-        <p>{{ info.structure }}</p>
-        <p>{{ info.evidence }}</p>
-      </details>
+      <UButton
+        class="map-interpretation-toggle"
+        size="xs"
+        color="neutral"
+        variant="outline"
+        :aria-expanded="showDetails"
+        aria-controls="map-interpretation-details"
+        @click="showDetails = !showDetails"
+      >
+        {{ showDetails ? "View less" : "View more" }}
+      </UButton>
     </section>
     <div class="grid-toolbar">
       <div>
@@ -424,6 +441,7 @@ const rows = computed(() => props.map.yAxis.count);
 const cols = computed(() => props.map.xAxis.count);
 const showRaw = ref(props.map.converter.name === "Unknown");
 const heatmap = ref(true);
+const showDetails = ref(false);
 const values = computed(() =>
   showRaw.value ? props.map.rawValues : props.map.values
 );

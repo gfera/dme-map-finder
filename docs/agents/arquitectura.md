@@ -76,10 +76,12 @@ lo oculta, pero en el XDF cada tabla de eje figura también en esa categoría.
 
 `utils/map-info.ts` distingue estructura válida, hipótesis semántica y evidencia estática de firmware.
 Expone propósito, condiciones conocidas/desconocidas, unidades y entradas de temperatura; no usa
-porcentajes de confianza inventados. `applyFirmwareLabels` exige tamaño, firmas de wrapper/helper y
-consumidores, selectores resueltos y dimensiones CTS × IAT para etiquetar dos factores de encendido
-en firmware compatible con Bertone. No depende del nombre del archivo ni sólo de su número de ECU.
-No cambia conteos ni asigna unidades físicas a esos factores. El XDF incluye las mismas salvedades.
+porcentajes de confianza inventados. `map-roles.ts` nombra cada mapa según el código
+que usa su valor: firmas de instrucciones alrededor del `LCALL`, con comodines en las direcciones, válidas
+para las cinco ROMs. Corre dentro de `attachMapUsage`, después de conocer los sitios de lectura, y pisa el
+nombre, la categoría y la conversión que `classify` adivinó por rango. Si los consumidores de un mapa no
+se reconocen o no coinciden, queda la heurística. No cambia conteos. `ignitionConverter` elige el cero del
+avance de la ROM y se aplica en `extractMaps`, aunque el análisis de uso falle.
 
 `utils/rom-editor.ts` planifica cambios sólo dentro de datos/ejes detectados. Para valores convertidos
 busca el byte representable más cercano (prefiere el byte actual en empates); no evalúa fórmulas XDF.

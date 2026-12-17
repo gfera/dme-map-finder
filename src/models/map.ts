@@ -176,7 +176,7 @@ export class EcuMap {
     const makeAxis = (at: number, count: number) =>
       new MapAxis(
         at,
-        findDescriptor(bytes[at]),
+        findDescriptor(bytes[at], bytes.length === 0x10000),
         count,
         bytes.slice(at + 2, at + 2 + count)
       );
@@ -251,6 +251,16 @@ export class EcuMap {
     this.values = this.baseAxisMap
       ? [...this.baseAxisMap.values]
       : this.rawValues.map(this.converter.converter);
+    this.updateRange();
+  }
+
+  /** Replace the name and scale guessed from the shape with better evidence. */
+  relabel(name: string, category: MapCategories, converter?: UnitConverter) {
+    this.name = name;
+    this.category = category;
+    this.converter = converter ?? CBase;
+    this.values = this.rawValues.map(this.converter.converter);
+    this.classificationAmbiguous = false;
     this.updateRange();
   }
 

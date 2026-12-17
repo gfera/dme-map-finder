@@ -37,11 +37,13 @@
       >
         Save ROM copy
       </UButton>
+
+      <p>
+        Edits stay in memory. Save downloads a new .bin with checksum
+        {{ store.checksumNew }}; the original file stays unchanged.
+      </p>
     </div>
-    <p>
-      Edits stay in memory. Save downloads a new .bin with checksum
-      {{ store.checksumNew }}; the original file stays unchanged.
-    </p>
+
     <p v-if="store.loadedBin.buffer.byteLength === 65536">
       64 KB checksum support is based on the single available firmware sample.
     </p>

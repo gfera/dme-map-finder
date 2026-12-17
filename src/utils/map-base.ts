@@ -1,4 +1,5 @@
-import { applyFirmwareLabels } from "./map-info";
+import { ignitionConverter } from "./map-roles";
+import { CIgnitionBTDC } from "./unit-converters";
 import { EcuMap, MapCategories, MapGroup } from "../models/map";
 import { findPattern } from "./misc";
 import { readMapLayout } from "./map-structure";
@@ -113,7 +114,12 @@ export const extractMaps = (bytes: number[], addresses: number[]) => {
     maps.push(map);
   }
 
-  applyFirmwareLabels(maps, bytes);
+  // The shape rules assume the M42 scale; the M43 programs use another zero.
+  const ignition = ignitionConverter(bytes);
+  if (ignition !== CIgnitionBTDC)
+    for (const map of maps)
+      if (map.converter === CIgnitionBTDC)
+        map.relabel(map.name, map.category, ignition);
   return maps;
 };
 

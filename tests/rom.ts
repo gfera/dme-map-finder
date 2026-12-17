@@ -1,6 +1,11 @@
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { extractMaps, getMapTablesAddress } from "../src/utils/map-base";
+import {
+  extractMaps,
+  findPointerTables,
+  getMapTablesAddress,
+} from "../src/utils/map-base";
+import { attachMapUsage } from "../src/utils/map-usage";
 import { findRevLimiter } from "../src/utils/rev-limiter";
 import { findAFMMaps } from "../src/utils/afm";
 
@@ -16,6 +21,7 @@ export const analyze = (file: string) => {
   const { buffer, bytes } = readRom(file);
   const addresses = getMapTablesAddress(bytes);
   const maps = extractMaps(bytes, addresses);
+  attachMapUsage(maps, buffer, findPointerTables(buffer)[0]);
   const revLimiters = findRevLimiter(buffer);
   const afm = findAFMMaps(buffer);
   return {

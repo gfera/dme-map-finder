@@ -32,6 +32,48 @@ export const CIgnitionBTDC = new UnitConverter(
   "(X*0.75)"
 );
 
+/**
+ * The M43 programs place 0° at raw 60 instead of 30. `ignitionConverter` reads
+ * which one a ROM uses.
+ */
+export const CIgnitionBTDC45 = new UnitConverter(
+  "Ignition",
+  (v: number) => v * 0.75 - 45,
+  "(X*0.75)-45",
+  "",
+  "(X*0.75)"
+);
+
+/** Angles without a zero offset, such as dwell. */
+export const CCrankAngle = new UnitConverter(
+  "Crank angle",
+  (v: number) => v * 0.75,
+  "X*0.75",
+  "° crank"
+);
+
+/** The idle control works in steps of 10 rpm. */
+export const CIdleTarget = new UnitConverter(
+  "Idle RPM",
+  (v: number) => v * 10,
+  "X*10",
+  "rpm"
+);
+
+export const CInjectorTime = new UnitConverter(
+  "Injector time",
+  (v: number) => Math.round(v) / 100,
+  "X*0.01",
+  "ms"
+);
+
+export const CFactor128 = new UnitConverter(
+  "Factor",
+  (v: number) => Math.round((v / 128) * 1000) / 1000,
+  "X/128",
+  "× (1 = no change)"
+);
+
 export const CLoad = new UnitConverter(
   "Load",
   (v: number) => Math.round(v * 0.05 * 10) / 10,
@@ -64,6 +106,20 @@ export const CVolts = new UnitConverter(
   (v: number) => parseFloat((v * 0.0681).toFixed(1)),
   "X*0.0681",
   "v"
+);
+/** 64K program: a different ADC divider and coolant table than the 32K ones. */
+export const CVolts64K = new UnitConverter(
+  "Volts",
+  (v: number) => parseFloat((v * 0.0941).toFixed(1)),
+  "X*0.0941",
+  "v"
+);
+export const CCoolant64K = new UnitConverter(
+  "Coolant",
+  (v: number) => parseFloat((v * 0.706 - 40).toFixed(1)),
+  "X*0.706-40",
+  "c",
+  "X*0.706"
 );
 export const CCoolant = new UnitConverter(
   "Coolant",

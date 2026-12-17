@@ -612,7 +612,8 @@ select:focus-visible,
   line-height: 1.6;
 }
 .map-interpretation { margin: 0 0 22px; }
-.map-interpretation p + p { margin-top: 8px; }
+.map-interpretation p + p, .map-interpretation-details { margin-top: 8px; }
+.map-interpretation-toggle { margin-top: 12px; }
 .map-interpretation summary, .edit-strip summary { cursor: pointer; font-weight: 600; }
 .edit-strip { margin: 12px 24px; }
 .edit-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; }

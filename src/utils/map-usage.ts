@@ -4,6 +4,7 @@ import {
   type FirmwareCoding,
   type MapUse,
 } from "./firmware-usage";
+import { attachRoles } from "./map-roles";
 import { attachRuntimeConditions } from "./map-runtime";
 
 export interface MapUsage {
@@ -54,6 +55,7 @@ export const attachMapUsage = (
       if (selection && (map.structureEvidence || map.isAxis))
         map.usage = { coding: result.coding, selection };
     });
+    attachRoles(maps, bytes);
     attachRuntimeConditions(maps, bytes);
     return result;
   } catch {

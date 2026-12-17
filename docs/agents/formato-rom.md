@@ -90,7 +90,12 @@ no su descriptor en la lista. Por eso la app acepta mapas con descriptor descono
 los titula `4x1 Unknown 0x9d`. Sólo el último mapa de la tabla, que no tiene con qué compararse, exige un
 descriptor conocido.
 
-Falta identificar estos, los más repetidos:
+Son bytes de RAM interna de la CPU. El código identifica tres que todavía no tienen nombre en la lista:
+`0x5A` cuenta encendidos desde el arranque, `0x9D` es el tiempo desde el arranque y `0x9F` la caída de
+RPM. `0xA4` son pulsos, muy probablemente de velocidad del vehículo. `0x03` es el registro R3, así que
+su significado depende de quién llama (en ralentí, el error de velocidad en pasos de 10 rpm).
+
+Ejemplos, y los que faltan identificar (`0xA3`, `0x33`, `0x35`, `0x32`):
 
 | Eje | Descriptor | Ejemplos |
 | --- | --- | --- |
@@ -111,8 +116,13 @@ Un eje de un solo valor no se admite: el modelo usa "1 valor" para decir "no hay
 
 ### Conversiones
 
-Están en `src/utils/unit-converters.ts`. Las que importan: avance `X·0.75 − 22.5` (°BTDC), AFR
+Están en `src/utils/unit-converters.ts`. Las que importan: avance `(X − cero)·0.75` (°BTDC), AFR
 `1881.6 / X` (128 = 14.7), carga `X·0.05` (ms), RPM `X·40`.
+
+**El cero del avance depende de la ROM:** 30 en las M42 y bertone (`X·0.75 − 22.5`) y **60 en las M43**
+982 y 661 (`X·0.75 − 45`). `ignitionConverter` lo lee de la subrutina que suma términos al ángulo.
+La 661 (64K) además usa otra escala de voltaje (`X·0.0941`, que deja sus ejes en los mismos 6, 8, 10, 12,
+14 y 16 V) y de refrigerante (`X·0.706 − 40`, estimada comparando ejes equivalentes de la 982).
 
 `CCoolant` (`X·0.65 − 33.5`, igual que IAT) y `CAirMass` (`X·0.2`) se tomaron de lo que ya mostraba la
 pantalla. **Ninguna de las dos está verificada contra un sensor:** ver [mejoras.md](mejoras.md#decisiones-abiertas).

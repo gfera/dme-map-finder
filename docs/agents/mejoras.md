@@ -13,11 +13,13 @@ Necesitan a alguien que conozca la ECU o tenga TunerPro a mano.
   `utils/unit-converters.ts`.
 - **XDF en TunerPro.** Nadie lo probó. Hay que confirmar que abre, que las ecuaciones de los ejes dan los
   valores correctos y qué hace con `min` y `max`.
-- **Descriptores sin identificar** (`0x9D`, `0x5A`, `0x9F`, `0xA3`, `0xA4`, `0x32`, `0x33`, `0x35`): ver
-  [formato-rom.md](formato-rom.md#descriptores). Los mapas ya se detectan; faltan nombre y conversión.
-- **Validar el rev limiter de 64K.** Ya se localizaron lectores y campos candidatos; falta confirmar
-  escala y estado selector antes de habilitarlo en la app. No llamar histéresis a la alternativa sin
-  probarlo. Ver [investigación semántica](investigacion-semantica.md).
+- **Descriptores.** Faltan identificar `0xA3`, `0x32`, `0x33` y `0x35`; `0x5A`, `0x9D`, `0x9F` y `0xA4` ya se
+  entienden pero no se agregaron a la lista. Ver [formato-rom.md](formato-rom.md#descriptores).
+- **Escala de TPS.** `X·0.0433546` llega a 11 V, imposible en un ADC de 5 V. RAM `30` es la mariposa menos el
+  tope aprendido, no un voltaje directo.
+- **Habilitar el rev limiter de 64K.** Escala y bit selector ya están resueltos (ver
+  [investigación semántica](investigacion-semantica.md#bits-de-estado-y-roles-tercera-investigación)).
+  Mostrarlo cambia el total de la 661 y un test que hoy exige que no aparezca.
 - **Un mapa con un solo valor en X.** Se descarta, porque el modelo usa "un valor" para "no hay eje".
 
 ## Investigación pendiente
@@ -28,8 +30,9 @@ Necesitan a alguien que conozca la ECU o tenga TunerPro a mano.
   entre avance y AFR ya queda como Unknown con valores crudos.
   La [investigación del 2026-12-17](investigacion-semantica.md) agrega resolución de selectores,
   una ruta de corrección CTS × IAT y los próximos consumidores a verificar. La segunda investigación
-  recupera codificación/listas en las cinco muestras y ramas locales de carga/estado de Bertone;
-  falta asignar significados físicos a los bits y cerrar los caminos de entrada/overrides de RAM.
+  recupera codificación/listas en las cinco muestras; la tercera, los bits de estado y el rol de los
+  consumidores. Quedan sin rol las listas que 070 y 982 leen desde la ROM interna de la CPU (25 y 26
+  mapas activos), y varios consumidores que no se entendieron. No darles nombre por la forma.
 - **Otros layouts de firmware.** El detector exige las firmas de las cinco ROMs documentadas y todos
   sus mapas estructuralmente válidos. Para ampliar soporte, agregar muestras y evidencia de sus
   rutinas de acceso, no aflojar los controles para aceptar una dirección parecida.

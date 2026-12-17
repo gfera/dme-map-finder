@@ -2,10 +2,12 @@ import {
   CAirMass,
   CAirTemperature,
   CCoolant,
+  CCoolant64K,
   CLoad,
   CRPM,
   CTPS,
   CVolts,
+  CVolts64K,
   UnitConverter,
 } from "./unit-converters";
 
@@ -59,6 +61,13 @@ const allDescriptors = [
   createDescriptor("Ign. Advance", 0x55),
 ];
 
-export const findDescriptor = (value: number): MapDescriptor =>
+/** Scales that differ in the 64K program (one sample). */
+const descriptors64K = [
+  createDescriptor("CTS", 0x38, CCoolant64K),
+  createDescriptor("Volts", 0x36, CVolts64K),
+];
+
+export const findDescriptor = (value: number, is64K = false): MapDescriptor =>
+  (is64K && descriptors64K.find((d) => d.value === value)) ||
   allDescriptors.find((d) => d.value === value) ||
   createDescriptor(null, value);
