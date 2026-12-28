@@ -121,6 +121,6 @@ describe("static ROM research (not automatic semantic classification)", () => {
     expect(
       families.find((map) => map.address === 0x4d98)?.identicalTables
     ).toEqual([0x4bca]);
-    expect(rom.all).toHaveLength(214);
+    expect(rom.all).toHaveLength(216);
   });
 });

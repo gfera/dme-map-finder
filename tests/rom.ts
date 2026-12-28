@@ -8,6 +8,7 @@ import {
 import { attachMapUsage } from "../src/utils/map-usage";
 import { findRevLimiter } from "../src/utils/rev-limiter";
 import { findAFMMaps } from "../src/utils/afm";
+import { findIdleOverrides } from "../src/utils/idle-overrides";
 
 export const readRom = (file: string) => {
   const path = fileURLToPath(new URL(`./fixtures/${file}`, import.meta.url));
@@ -31,7 +32,7 @@ export const analyze = (file: string) => {
     maps,
     revLimiters,
     afm,
-    all: [...maps, ...revLimiters, ...afm],
+    all: [...maps, ...revLimiters, ...afm, ...findIdleOverrides(buffer)],
   };
 };
 
@@ -58,7 +59,7 @@ export const ROMS = [
     pointers: 159,
     axisMaps: 50,
     revLimiter: 6209,
-    total: 214,
+    total: 216, // Includes the two idle override scalars.
   },
   {
     file: "m42b18_070.bin",
