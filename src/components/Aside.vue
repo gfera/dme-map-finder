@@ -74,6 +74,24 @@
     </select>
     <div class="map-list">
       <section
+        v-if="shortcuts.length"
+        class="map-group pair-shortcuts"
+        aria-label="Combined maps"
+      >
+        <h3>Combined views <span>LOW + HIGH</span></h3>
+        <button
+          v-for="pair in shortcuts"
+          :key="pair.low.dataAddress"
+          class="map-link"
+          :class="{ active: combinedAddress === pair.low.dataAddress }"
+          :aria-pressed="combinedAddress === pair.low.dataAddress"
+          @click="$emit('combine', pair.low.dataAddress)"
+        >
+          <span>{{ pair.name }} · LOW + HIGH</span>
+          <small>{{ pair.low.xAxis.count }} × {{ pair.low.yAxis.count + pair.high.yAxis.count - 1 }}</small>
+        </button>
+      </section>
+      <section
         v-for="group in groups"
         :key="group.name"
         class="map-group"
@@ -109,7 +127,7 @@
         </button>
       </section>
       <p
-        v-if="!groups.length"
+        v-if="!groups.length && !shortcuts.length"
         class="sidebar-empty"
       >
         {{
@@ -134,8 +152,8 @@ import UBadge from "@nuxt/ui/components/Badge.vue";
 import { useMainStore } from "@/store";
 import { getMapInfo, temperatureInputs } from "@/utils/map-info";
 import type { AsideMap } from "@/models/map";
-defineProps<{ activeAddress?: number }>();
-defineEmits<{ select: [item: AsideMap] }>();
+defineProps<{ activeAddress?: number; combinedAddress?: number }>();
+defineEmits<{ select: [item: AsideMap]; combine: [address: number] }>();
 const store = useMainStore();
 const search = ref("");
 const category = ref("");
@@ -150,6 +168,20 @@ watch(
 );
 const availableGroups = computed(() =>
   store.mapGroups.filter((group) => group.items.length)
+);
+const shortcuts = computed(() =>
+  store.pairs.filter(
+    ({ active, name, low, high }) =>
+      active &&
+      (!category.value || category.value === name) &&
+      (!kind.value ||
+        kind.value === "calibration" ||
+        (kind.value === "coding" && low.usage?.selection.status === "active") ||
+        (kind.value === "linked" && low.interpretation)) &&
+      `combined ${name} low + high ${low.name} ${high.name} ${low.dataAddressString} ${high.dataAddressString}`
+        .toLowerCase()
+        .includes(search.value.trim().toLowerCase())
+  )
 );
 const groups = computed(() =>
   availableGroups.value

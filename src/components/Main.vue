@@ -1,8 +1,10 @@
 <template>
   <main class="app-main">
     <Aside
-      :active-address="activeMap?.dataAddress"
+      :active-address="activePair ? undefined : activeMap?.dataAddress"
+      :combined-address="activePair?.low.dataAddress"
       @select="selectMap"
+      @combine="selectAddress($event, true)"
     />
     <div class="workspace">
       <section
@@ -54,11 +56,11 @@
               :aria-pressed="activeMap === map"
               @click="activeAddress = map.dataAddress"
             >
-              {{ map.name }}<small>{{ map.dataAddressString }}</small>
+              {{ tabName(map) }}<small>{{ tabAddress(map) }}</small>
             </button>
             <button
               class="close-tab"
-              :aria-label="`Close ${map.name} ${map.dataAddressString}`"
+              :aria-label="`Close ${tabName(map)} ${tabAddress(map)}`"
               @click="closeMap(map)"
             >
               ×
@@ -71,6 +73,8 @@
           v-if="activeMap"
           :key="activeMap.dataAddress"
           :map="activeMap"
+          :pair="activePair"
+          @combine="toggleCombined(activeMap)"
           @select-address="selectAddress"
         />
         <section
@@ -131,10 +135,44 @@ import Aside from "./Aside.vue";
 import RomEdits from "./RomEdits.vue";
 const store = useMainStore();
 const activeAddress = ref<number>();
+const combined = ref(new Set<number>());
+const pairFor = (map: EcuMap) =>
+  store.pairs.find(({ low, high }) => low === map || high === map);
+const combinedPair = (map: EcuMap) =>
+  combined.value.has(map.dataAddress) ? pairFor(map) : undefined;
+const tabName = (map: EcuMap) => {
+  const pair = combinedPair(map);
+  return pair ? `${pair.name} LOW + HIGH` : map.name;
+};
+const tabAddress = (map: EcuMap) => {
+  const pair = combinedPair(map);
+  return pair
+    ? `${pair.low.dataAddressString} / ${pair.high.dataAddressString}`
+    : map.dataAddressString;
+};
+const toggleCombined = (map: EcuMap) => {
+  if (combined.value.delete(map.dataAddress)) return;
+  const pair = pairFor(map);
+  if (!pair) return;
+  combined.value.delete(pair.low.dataAddress);
+  combined.value.delete(pair.high.dataAddress);
+  combined.value.add(map.dataAddress);
+};
 const activeMap = computed(
   () =>
     store.openedMaps.find((map) => map.dataAddress === activeAddress.value) ??
     store.openedMaps[0]
+);
+const activePair = computed(
+  () => activeMap.value && combinedPair(activeMap.value)
+);
+watch(
+  () => store.openedMaps,
+  (maps) => {
+    for (const address of combined.value)
+      if (!maps.some((map) => map.dataAddress === address))
+        combined.value.delete(address);
+  }
 );
 const checksumMatches = computed(
   () => store.checksumCurrent === store.checksumNew
@@ -143,17 +181,30 @@ watch(
   () => store.loadedBin,
   () => {
     activeAddress.value = undefined;
+    combined.value.clear();
   }
 );
 const selectMap = (item: AsideMap) => {
   if (!item.opened) store.toggleMap(item);
   activeAddress.value = item.map.dataAddress;
+  combined.value.delete(item.map.dataAddress);
 };
-const selectAddress = (address: number) => {
+const selectAddress = (address: number, combine = false) => {
   const item = store.mapGroups
     .flatMap((group) => group.items)
     .find((item) => item.map.dataAddress === address);
-  if (item) selectMap(item);
+  if (!item) return;
+  if (combine) {
+    const open = store.openedMaps.find(
+      (map) => combinedPair(map)?.low === item.map
+    );
+    if (open) {
+      activeAddress.value = open.dataAddress;
+      return;
+    }
+  }
+  selectMap(item);
+  if (combine) toggleCombined(item.map);
 };
 const tabMenuItems = (map: EcuMap) => [
   { label: "Close all tabs", onSelect: () => store.closeTabs("all") },

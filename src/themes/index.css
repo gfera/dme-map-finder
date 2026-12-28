@@ -627,3 +627,24 @@ select:focus-visible,
 .cell-editor input, .cell-editor select { background: white; border: 1px solid #aabeb7; padding: 6px 10px; border-radius: 5px; max-width: 230px; }
 .cell-editor p { margin: 8px 0; }
 .map-confidence { display: block; font-size: 10px; font-weight: 400; color: #527269; margin-top: 3px; }
+
+.pair-shortcuts { padding-bottom: 10px; border-bottom: 1px solid #e2e8ee; }
+.pair-shortcuts .map-link { color: #156954; font-weight: 600; }
+.pair-summary p { margin-top: 10px; }
+.pair-summary .edit-actions > span { font-size: 11px; color: #527269; }
+.pair-warning { color: #87430a; }
+.grid-controls, .grid-toolbar, .map-heading, .map-heading p { flex-wrap: wrap; }
+.combined-table th, .combined-table td { padding: 4px; min-width: 62px; }
+.combined-table tr > th:first-child { min-width: 96px; }
+.combined-table tbody th button { display: flex; align-items: center; justify-content: space-around; }
+.combined-table small { font-size: 9px; letter-spacing: .04em; text-transform: uppercase; }
+.combined-table .shared-row > * { border-block: 2px solid #328d7e; }
+.combined-table .shared-row th { background: #d7f3ec; color: #15564c; }
+.combined-table .split-cell { background: #fff3db; color: #80450c; min-width: 90px; }
+.split-cell button { display: flex; align-items: center; justify-content: space-around; min-height: 28px; }
+.split-cell button + button { border-top-color: #e6c28d; }
+@media (max-width: 700px) {
+  .map-sidebar:has(.pair-shortcuts) { max-height: 420px; }
+  .map-heading { gap: 10px; }
+  .grid-controls { justify-content: flex-start; gap: 8px; }
+}

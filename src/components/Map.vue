@@ -4,21 +4,52 @@
       <div>
         <div class="map-breadcrumb">
           CALIBRATION <span>/</span>
-          {{ map.isAxis ? "AXIS TABLE" : "MAP TABLE" }}
+          {{ pair ? "COMBINED VIEW" : map.isAxis ? "AXIS TABLE" : "MAP TABLE" }}
         </div>
-        <h1>{{ map.name }}</h1>
+        <h1>{{ pair ? pair.name + " · LOW + HIGH" : map.name }}</h1>
         <p>
-          <span class="mono">{{ map.dataAddressString }}</span><span>·</span>{{ cols }} × {{ rows }} cells<span>·</span>{{ valueUnit }}
+          <template v-if="!pair">
+            <span class="mono">{{ map.dataAddressString }}</span><span>·</span>
+          </template>
+          {{ cols }} × {{ rows }} cells<span>·</span>{{ valueUnit }}
         </p>
       </div>
       <UBadge
         color="neutral"
         variant="outline"
       >
-        {{ info.confidence }}
+        {{ pair && !pair.active ? "Other coding branch" : info.confidence }}
       </UBadge>
     </div>
     <section
+      v-if="pair"
+      class="map-interpretation pair-summary"
+      aria-label="Combined map sources"
+    >
+      <div class="edit-actions">
+        <UButton
+          v-for="bank in (['low', 'high'] as const)"
+          :key="bank"
+          size="sm"
+          color="neutral"
+          variant="outline"
+          @click="$emit('select-address', pair[bank].dataAddress)"
+        >
+          {{ bank.toUpperCase() }} · {{ pair[bank].dataAddressString }}
+        </UButton>
+        <span>{{ pair.active ? "Stored coding" : "Alternative coding" }}</span>
+      </div>
+      <p>Edits go to the original tables. Matching values at {{ pair.low.yAxis.maxValue }} ms and RPM breakpoints update both maps together.</p>
+      <p
+        v-if="conflicts"
+        class="pair-warning"
+      >
+        {{ conflicts }} shared {{ conflicts === 1 ? "cell differs" : "cells differ" }}.
+        Select LOW or HIGH in a highlighted cell to edit only that value.
+      </p>
+    </section>
+    <section
+      v-else
       class="map-interpretation"
       aria-label="Map interpretation"
     >
@@ -112,6 +143,15 @@
       </div>
       <div class="grid-controls">
         <UButton
+          v-if="canCombine"
+          size="sm"
+          :variant="pair ? 'solid' : 'outline'"
+          :aria-pressed="!!pair"
+          @click="$emit('combine')"
+        >
+          LOW + HIGH
+        </UButton>
+        <UButton
           size="sm"
           color="neutral"
           :variant="heatmap ? 'soft' : 'ghost'"
@@ -155,10 +195,13 @@
       tabindex="0"
       aria-label="Calibration values, scroll to see all cells"
     >
-      <table class="calibration-table">
+      <table
+        class="calibration-table"
+        :class="{ 'combined-table': pair }"
+      >
         <caption class="sr-only">
           {{
-            map.name
+            pair ? pair.name + " LOW + HIGH" : map.name
           }},
           {{
             showRaw ? "raw bytes" : "converted values"
@@ -184,7 +227,7 @@
                 v-if="map.xAxis.rawValues.length"
                 class="cell-button"
                 :aria-label="`Edit X breakpoint ${col}`"
-                @click="startEdit(col - 1, 'x')"
+                @click="startEdit(rpmTarget(col - 1), 'x')"
               >
                 {{ map.xAxis.values[col - 1] }}
               </button>
@@ -196,37 +239,40 @@
         </thead>
         <tbody>
           <tr
-            v-for="row in rows"
+            v-for="(line, row) in grid"
             :key="row"
+            :class="{ 'shared-row': line.bank === 'Both' }"
           >
             <th scope="row">
               <button
                 v-if="map.yAxis.rawValues.length"
                 class="cell-button"
-                :aria-label="`Edit Y breakpoint ${row}`"
-                @click="startEdit(row - 1, 'y')"
+                :aria-label="`Edit Y breakpoint ${row + 1} ${line.bank}`"
+                @click="startEdit(line.axis, 'y')"
               >
-                {{ map.yAxis.values[row - 1] }}
+                <small v-if="line.bank">{{ line.bank }}</small>
+                {{ line.load }}
               </button>
               <template v-else>
-                {{ map.yAxis.values[row - 1] ?? "—" }}
+                {{ line.load ?? "—" }}
               </template>
             </th>
             <td
-              v-for="col in cols"
+              v-for="(cell, col) in line.cells"
               :key="col"
-              :style="cellStyle(row - 1, col - 1)"
+              :class="{ 'split-cell': cell.length > 1 }"
+              :style="cell.length === 1 ? cellStyle(cell[0]) : {}"
             >
               <button
+                v-for="target in cell"
+                :key="target.map.dataAddress"
                 class="cell-button"
-                :class="{ 'cell-edited': isEdited((col - 1) * rows + row - 1) }"
-                :aria-label="`Edit row ${row}, column ${col}: ${getValue(
-                  row - 1,
-                  col - 1
-                )}`"
-                @click="startEdit((col - 1) * rows + row - 1)"
+                :class="{ 'cell-edited': isEdited(target) }"
+                :aria-label="`Edit row ${row + 1}, column ${col + 1}: ${getValue(target)} ${bankName(target)}`"
+                @click="startEdit(target)"
               >
-                {{ getValue(row - 1, col - 1) }}
+                <small v-if="cell.length > 1">{{ bankName(target) }}</small>
+                {{ getValue(target) }}
               </button>
             </td>
           </tr>
@@ -235,17 +281,18 @@
     </div>
     <form
       v-if="editing"
+      ref="editor"
       class="cell-editor"
       @submit.prevent="apply"
     >
-      <strong>{{
-                editing.axis
-                  ? `${editing.axis.toUpperCase()} breakpoint`
-                  : map.isAxis
-                    ? "Axis breakpoint"
-                    : "Table cell"
-              }}
-        {{ editing.index + 1 }}</strong>
+      <strong>{{ editTitle }}</strong>
+      <p v-if="pair">
+        {{ bankName(editing.target) }}
+        <span v-if="editAddresses"> · {{ editAddresses }}</span>
+        <template v-if="editing.axis === 'y' && editing.target.linked">
+          · Moving this breakpoint leaves the firmware switch threshold unchanged.
+        </template>
+      </p>
       <label for="edit-format">Format</label>
       <select
         id="edit-format"
@@ -256,7 +303,10 @@
           )
         "
       >
-        <option value="raw">
+        <option
+          v-if="!pair || !editing.axis"
+          value="raw"
+        >
           Raw {{ editing.axis || map.isAxis ? "delta byte" : "byte" }}
         </option>
         <option
@@ -290,7 +340,9 @@
       </p>
       <p v-if="editing.axis || map.isAxis">
         Converted mode edits a breakpoint and re-encodes its neighboring deltas.
-        Raw mode changes a delta and can move several breakpoints.
+        <template v-if="!pair">
+          Raw mode changes a delta and can move several breakpoints.
+        </template>
       </p>
       <div class="edit-actions">
         <UButton
@@ -314,13 +366,16 @@
       {{ editMessage }}
     </p>
     <div class="grid-legend">
-      <span>{{ rows * cols }} values <span class="footer-divider">/</span>
+      <span>{{ rows * cols + conflicts }} values <span class="footer-divider">/</span>
         {{ showRaw ? "Raw bytes" : valueUnit }}</span><span
         v-if="heatmap"
         class="heat-scale"
       >{{ range.min }}<i />{{ range.max }}</span>
     </div>
-    <div class="map-notes">
+    <div
+      v-if="!pair"
+      class="map-notes"
+    >
       <div>
         <span class="eyebrow">DATA ADDRESS</span><strong class="mono">{{ map.dataAddressString }}</strong>
         <p>Location used by the XDF definition.</p>
@@ -340,15 +395,16 @@
   </article>
 </template>
 <script setup lang="ts">
-import { computed, ref } from "vue";
+import { computed, ref, shallowRef, nextTick, watch } from "vue";
 import UButton from "@nuxt/ui/components/Button.vue";
 import UBadge from "@nuxt/ui/components/Badge.vue";
 import { useMainStore } from "@/store";
 import { getMapInfo } from "@/utils/map-info";
 import type { EditRequest } from "@/utils/rom-editor";
 import type { EcuMap } from "@/models/map";
-const props = defineProps<{ map: EcuMap }>();
-defineEmits<{ "select-address": [address: number] }>();
+import { gridRows, type MapPair, type GridTarget } from "@/utils/combined-map";
+const props = defineProps<{ map: EcuMap; pair?: MapPair }>();
+defineEmits<{ combine: []; "select-address": [address: number] }>();
 const hex = (address: number) => "0x" + address.toString(16).padStart(4, "0");
 const store = useMainStore();
 const alternatives = computed(() =>
@@ -362,61 +418,128 @@ const alternatives = computed(() =>
 );
 const info = computed(() => getMapInfo(props.map));
 const valueUnit = computed(() => info.value.unit);
-const editing = ref<Omit<EditRequest, "value" | "dataAddress"> | null>(null);
-// Vue hands back a number, not a string, once the user types in a type="number" input.
+const canCombine = computed(() =>
+  store.pairs.some(({ low, high }) => low === props.map || high === props.map)
+);
+const grid = computed(() => gridRows(props.map, props.pair));
+const rows = computed(() => grid.value.length);
+const cols = computed(() => props.map.xAxis.count);
+const conflicts = computed(() =>
+  grid.value.reduce(
+    (n, line) => n + line.cells.filter((cell) => cell.length > 1).length,
+    0
+  )
+);
+const rpmTarget = (index: number): GridTarget =>
+  props.pair
+    ? { map: props.pair.low, index, linked: { map: props.pair.high, index } }
+    : { map: props.map, index };
+const bankName = (target: GridTarget) =>
+  !props.pair
+    ? ""
+    : target.linked
+    ? "LOW + HIGH"
+    : target.map === props.pair.low
+    ? "LOW"
+    : "HIGH";
+
+const editor = ref<HTMLFormElement>();
+const editing = shallowRef<{
+  target: GridTarget;
+  axis?: EditRequest["axis"];
+  format: EditRequest["format"];
+} | null>(null);
 const editValue = ref<string | number>("");
 const editMessage = ref("");
-const editingAxis = computed(() =>
-  editing.value?.axis
-    ? editing.value.axis === "x"
-      ? props.map.xAxis
-      : props.map.yAxis
-    : props.map.baseAxisMap
-);
+const editingAxis = computed(() => {
+  if (!editing.value) return null;
+  const {
+    target: { map },
+    axis,
+  } = editing.value;
+  return axis === "x" ? map.xAxis : axis === "y" ? map.yAxis : map.baseAxisMap;
+});
+const editTitle = computed(() => {
+  if (!editing.value) return "";
+  const {
+    target: { map, index },
+    axis,
+  } = editing.value;
+  if (axis) return `${axis.toUpperCase()} breakpoint ${index + 1}`;
+  if (!props.pair)
+    return `${map.isAxis ? "Axis breakpoint" : "Table cell"} ${index + 1}`;
+  const rpm = map.xAxis.values[Math.floor(index / map.yAxis.count)];
+  return `${rpm} rpm · ${map.yAxis.values[index % map.yAxis.count]} ms`;
+});
+const editAddresses = computed(() => {
+  if (!editing.value) return "";
+  const { target, axis } = editing.value;
+  if (axis)
+    return preview.value.result?.changes
+      .map(({ address }) => hex(address))
+      .join(" + ");
+  const location = ({ map, index }: GridTarget) => hex(map.dataAddress + index);
+  return [
+    location(target),
+    ...(target.linked ? [location(target.linked)] : []),
+  ].join(" + ");
+});
 const editConverterKnown = computed(() =>
   editingAxis.value
     ? !!editingAxis.value.descriptor?.converter
     : props.map.converter.name !== "Unknown"
 );
-const startEdit = (index: number, axis?: "x" | "y") => {
-  const target = axis
-    ? axis === "x"
-      ? props.map.xAxis
-      : props.map.yAxis
-    : props.map.baseAxisMap;
-  const known = target
-    ? !!target.descriptor?.converter
-    : props.map.converter.name !== "Unknown";
-  const format = (axis ? known : !showRaw.value && known) ? "converted" : "raw";
-  editing.value = { index, axis, format };
-  editMessage.value = "";
-  editValue.value = String(
-    format === "raw"
-      ? (target ?? props.map).rawValues[index]
-      : (target ?? props.map).values[index]
-  );
-};
-const changeFormat = (format: "raw" | "converted") => {
+const changeFormat = (format: EditRequest["format"]) => {
   if (!editing.value) return;
-  editing.value.format = format;
-  const target = editingAxis.value ?? props.map;
+  editing.value = { ...editing.value, format };
+  const { map, index } = editing.value.target;
+  const source = editingAxis.value ?? map;
   editValue.value = String(
-    (format === "raw" ? target.rawValues : target.values)[editing.value.index]
+    (format === "raw" ? source.rawValues : source.values)[index]
   );
 };
-const request = (): EditRequest => {
+const startEdit = async (target: GridTarget, axis?: EditRequest["axis"]) => {
+  editing.value = { target, axis, format: "raw" };
+  editMessage.value = "";
+  changeFormat(
+    (axis || !showRaw.value) && editConverterKnown.value ? "converted" : "raw"
+  );
+  await nextTick();
+  editor.value?.scrollIntoView({ block: "nearest" });
+  editor.value?.querySelector("input")?.select();
+};
+// Undo or reset can turn a shared cell into two independent targets.
+watch(
+  [() => store.changes, () => !!props.pair],
+  () => {
+    editing.value = null;
+    editMessage.value = "";
+  },
+  { flush: "sync" }
+);
+const request = () => {
   if (!editing.value) throw new Error("Select a cell first.");
+  const {
+    target: { map, index, linked },
+    axis,
+    format,
+  } = editing.value;
   return {
-    ...editing.value,
-    dataAddress: props.map.dataAddress,
+    index,
+    axis,
+    format,
+    combined: !!props.pair,
+    dataAddress: map.dataAddress,
+    linked: linked && {
+      dataAddress: linked.map.dataAddress,
+      index: linked.index,
+    },
     value:
       String(editValue.value).trim() === "" ? NaN : Number(editValue.value),
   };
 };
 const preview = computed(() => {
   if (!editing.value) return {};
-  // Refresh previews after undo/redo as well as input changes.
-  void store.changes;
   try {
     return { result: store.previewEdit(request()) };
   } catch (error) {
@@ -433,28 +556,27 @@ const apply = () => {
     editMessage.value = error instanceof Error ? error.message : "Edit failed.";
   }
 };
-const isEdited = (index: number) =>
-  store.changes.some(
-    (change) => change.address === props.map.dataAddress + index
-  );
-const rows = computed(() => props.map.yAxis.count);
-const cols = computed(() => props.map.xAxis.count);
+const editedAddresses = computed(
+  () => new Set(store.changes.map((change) => change.address))
+);
+const isEdited = ({ map, index, linked }: GridTarget) =>
+  editedAddresses.value.has(map.dataAddress + index) ||
+  (linked && editedAddresses.value.has(linked.map.dataAddress + linked.index));
 const showRaw = ref(props.map.converter.name === "Unknown");
 const heatmap = ref(true);
 const showDetails = ref(false);
-const values = computed(() =>
-  showRaw.value ? props.map.rawValues : props.map.values
-);
-const range = computed(() => ({
-  min: Math.min(...values.value),
-  max: Math.max(...values.value),
-}));
-const getValue = (row: number, col: number) =>
-  values.value[col * rows.value + row];
-const cellStyle = (row: number, col: number) => {
+const getValue = ({ map, index }: GridTarget) =>
+  (showRaw.value ? map.rawValues : map.values)[index];
+const range = computed(() => {
+  const values = grid.value.flatMap((line) =>
+    line.cells.flatMap((cell) => cell.map(getValue))
+  );
+  return { min: Math.min(...values), max: Math.max(...values) };
+});
+const cellStyle = (target: GridTarget) => {
   if (!heatmap.value) return {};
   const span = range.value.max - range.value.min;
-  const intensity = span ? (getValue(row, col) - range.value.min) / span : 0.5;
+  const intensity = span ? (getValue(target) - range.value.min) / span : 0.5;
   return {
     backgroundColor: `hsl(${175 - intensity * 22} 45% ${96 - intensity * 34}%)`,
     color: "#123d38",

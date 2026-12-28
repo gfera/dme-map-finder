@@ -1,4 +1,5 @@
 import { attachMapUsage } from "../utils/map-usage";
+import { findMapPairs } from "../utils/combined-map";
 import {
   EditRequest,
   EditPreview,
@@ -29,6 +30,11 @@ interface LoadedFile {
   bytes: number[];
 }
 
+type TableEdit = EditRequest & {
+  combined?: boolean;
+  linked?: Pick<EditRequest, "dataAddress" | "index">;
+};
+
 export const useMainStore = defineStore("main", () => {
   const loadedBin = shallowRef<LoadedFile | null>(null);
   const loadError = ref("");
@@ -55,6 +61,14 @@ export const useMainStore = defineStore("main", () => {
   const addresses = ref<number[]>([]);
   // ref() would unwrap EcuMap into a type that lacks its private members.
   const mapGroups = ref(createMapGroups()) as unknown as Ref<MapGroup[]>;
+  const pairs = computed(() =>
+    loadedBin.value
+      ? findMapPairs(
+          mapGroups.value.flatMap((group) => group.items.map(({ map }) => map)),
+          loadedBin.value.buffer8Bit
+        )
+      : []
+  );
 
   const fileName = computed(() => loadedBin.value?.name ?? "");
 
@@ -113,13 +127,53 @@ export const useMainStore = defineStore("main", () => {
     );
     checksumNew.value = calcChecksum8Bit(bytes);
   };
-  const previewEdit = (request: EditRequest) => {
+  const previewEdit = (request: TableEdit) => {
     const map = maps.value.find(
       (map) => map.dataAddress === request.dataAddress
     );
     if (!map || !loadedBin.value)
       throw new Error("Select a map from the loaded ROM.");
     const preview = planEdit(workingBytes.value, map, request);
+    if (request.linked) {
+      const linked = request.linked;
+      const pair = pairs.value.find(
+        ({ low, high }) =>
+          low.dataAddress === request.dataAddress &&
+          high.dataAddress === linked.dataAddress
+      );
+      if (!pair) throw new Error("These maps no longer share a grid.");
+      const { low, high } = pair;
+      const { axis, index, format } = request;
+      const last = low.yAxis.count - 1;
+      const shared =
+        axis === "x"
+          ? index === linked.index
+          : axis === "y"
+          ? index === last && linked.index === 0
+          : index % low.yAxis.count === last &&
+            Math.floor(index / low.yAxis.count) * high.yAxis.count ===
+              linked.index &&
+            low.rawValues[index] === high.rawValues[linked.index];
+      if (!shared || (axis && format === "raw"))
+        throw new Error("Edit separate values in their source maps.");
+      const second = planEdit(workingBytes.value, high, {
+        ...request,
+        ...linked,
+      });
+      preview.changes.push(...second.changes);
+      preview.label =
+        pair.name +
+        " LOW + HIGH / " +
+        (request.axis ?? "cell") +
+        " " +
+        (index + 1);
+    }
+    if (
+      request.axis &&
+      (request.combined || request.linked) &&
+      preview.changes.some(({ after }) => after === 0)
+    )
+      throw new Error("Combined maps require strictly increasing breakpoints.");
     const candidate = workingBytes.value.slice();
     preview.changes.forEach(({ address, after }) => {
       candidate[address] = after;
@@ -127,7 +181,7 @@ export const useMainStore = defineStore("main", () => {
     validateEditedRom(loadedBin.value.buffer8Bit, candidate, maps.value);
     return preview;
   };
-  const applyEdit = (request: EditRequest) => {
+  const applyEdit = (request: TableEdit) => {
     const preview = previewEdit(request);
     if (!preview.changes.length) return;
     const bytes = workingBytes.value.slice();
@@ -207,6 +261,7 @@ export const useMainStore = defineStore("main", () => {
   };
 
   return {
+    pairs,
     closeTabs,
     changes,
     canUndo,

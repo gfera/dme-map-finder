@@ -98,6 +98,17 @@ sesión (no se reclasifica una tabla al mover sus valores fuera de la heurístic
 Una carga fallida conserva también las ediciones; una carga exitosa reinicia historia y pestañas.
 
 `Map.vue` muestra interpretación y permite editar celdas/breakpoints con previsualización.
+La vista LOW + HIGH de `utils/combined-map.ts` une por lista, llamada y rol, con un caso
+específico para las firmas y la codificación revisadas de la [173/705](low-high.md).
+La biblioteca ofrece accesos a los pares de la codificación almacenada. Cada pestaña física
+puede activar la vista de su propio par, incluso en otras variantes. Solo se combinan ejes
+RPM idénticos y cargas crecientes con un extremo común, comparados en crudo.
+Los destinos de cada celda conservan mapa e índice físicos. El store valida y registra como
+una sola transacción los dos destinos de las celdas compartidas iguales y de los breakpoints
+comunes. Si los bytes difieren, se muestran dos botones independientes. Los deltas crudos se
+editan desde la tabla individual. Si los ejes dejan de coincidir, desaparece la opción.
+No se agregan mapas virtuales al inventario ni a la exportación XDF.
+
 `RomEdits.vue` muestra diferencias, historial y descarga. `Header.vue` pide descartar explícitamente
 las ediciones antes de abrir otra ROM; `beforeunload` protege la sesión con cambios. Descargar no
 borra la historia ni cambia el archivo base de comparación.

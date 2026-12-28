@@ -13,6 +13,10 @@ definition (`.xdf`). The original file is never overwritten and ROM data stays i
   tables. For compatible Bertone code, local load/state conditions are also shown. Static selection
   analysis does not establish that a table is currently running.
 - Right-click an open map tab to close all tabs, tabs to its right, or tabs to its left.
+- Use **Combined views** for ignition or injection, or toggle **LOW + HIGH** on a compatible
+  source map. Matching cells at the shared load and shared breakpoints update both tables in one
+  undo step. Highlighted cells with different LOW and HIGH values let you edit each separately.
+  The ROM and XDF keep both original tables. Edit raw axis deltas in the individual maps.
 - Click a cell or axis breakpoint. Choose raw bytes or the available converted scale, inspect the
   stored-value preview, then apply. Unknown physical units remain raw; estimated units are labeled.
 - Review byte changes, undo/redo, and **Save ROM copy**. The download includes an updated checksum.
