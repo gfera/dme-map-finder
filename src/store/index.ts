@@ -22,6 +22,7 @@ import {
 } from "../utils/map-base";
 import { findRevLimiter } from "../utils/rev-limiter";
 import { findAFMMaps } from "../utils/afm";
+import { findIdleOverrides } from "../utils/idle-overrides";
 
 interface LoadedFile {
   name: string;
@@ -109,6 +110,7 @@ export const useMainStore = defineStore("main", () => {
     all.push(...findAFMMaps(buffer8Bit));
     const table = findPointerTables(bytes)[0];
     if (table) attachMapUsage(all, bytes, table);
+    all.push(...findIdleOverrides(buffer8Bit));
     maps.value = all;
     openedMaps.value = [];
     mapGroups.value.forEach((group) => {
