@@ -1,0 +1,182 @@
+diff --git a/src/store/index.ts b/src/store/index.ts
+--- a/src/store/index.ts
++++ b/src/store/index.ts
+@@ -18,6 +18,7 @@
+ } from "../utils/map-base";
+ import { findRevLimiter } from "../utils/rev-limiter";
+ import { findAFMMaps } from "../utils/afm";
++import { findIdleOverrides } from "../utils/idle-overrides";
+ 
+ interface LoadedFile {
+   name: string;
+@@ -97,6 +98,7 @@
+     all.push(...findAFMMaps(buffer8Bit));
+     const table = findPointerTables(bytes)[0];
+     if (table) attachMapUsage(all, bytes, table);
++    all.push(...findIdleOverrides(buffer8Bit));
+     maps.value = all;
+     openedMaps.value = [];
+     mapGroups.value.forEach((group) => {
+diff --git a/src/utils/idle-overrides.ts b/src/utils/idle-overrides.ts
+new file mode 100644
+--- /dev/null
++++ b/src/utils/idle-overrides.ts
+@@ -0,0 +1,67 @@
++import { EcuMap, MapCategories } from "../models/map";
++import { CIdleTarget } from "./unit-converters";
++
++// Reviewed 32 KiB Bertone firmware. The dispatcher calls the setup that
++// loads DPTR=0x43cc, then jumps into the idle controller. Match executable
++// code, not the original calibration bytes, so edited ROMs still work.
++const SIGNATURES: [number, string][] = [
++  [0x217e, "127e98026ca4"],
++  [0x7e98, "75734675748e78ba9043cc"],
++  [
++    0x6cbd,
++    "7a043004077a023006027a03120400fd20040c300609740293b505004001fd740493b53600500cf5f074059325f0b536005003b3927630760c740093b5050072044002f505",
++  ],
++];
++
++const matches = (bytes: ArrayLike<number>, at: number, hex: string) =>
++  Array.from({ length: hex.length / 2 }, (_, i) =>
++    parseInt(hex.slice(i * 2, i * 2 + 2), 16)
++  ).every((value, i) => bytes[at + i] === value);
++
++/** Idle-related scalar calibrations, separate from the coolant target curves. */
++export const findIdleOverrides = (bytes: ArrayLike<number>): EcuMap[] => {
++  if (
++    bytes.length !== 0x8000 ||
++    !SIGNATURES.every(([at, hex]) => matches(bytes, at, hex))
++  )
++    return [];
++
++  const definitions = [
++    {
++      address: 0x43cc,
++      name: "Idle speed minimum (bit 76)",
++      confidence: "Firmware-linked" as const,
++      purpose: "Conditional minimum idle target, in steps of 10 rpm.",
++      activation:
++        "When bit76 is set and bit04 is clear, the code raises RAM 0x05 to at least this value. A/C involvement is a hypothesis, not a verified input assignment.",
++      evidence:
++        "Dispatcher 0x217e, DPTR setup 0x7e98, lookup and comparison 0x6cf3–0x6d00.",
++    },
++    {
++      address: 0x43ce,
++      name: "Conditional idle threshold (bit 06)",
++      confidence: "Estimated" as const,
++      purpose:
++        "Idle-related threshold compared against RAM 0x05. RPM scaling is inferred from the idle controller; its final effect on the target is not established.",
++      activation:
++        "When bit04 is clear and bit06 is set, the code reads DPTR+2 and may replace R5. The physical meaning of these flags is unresolved; do not assume A/C.",
++      evidence:
++        "Dispatcher 0x217e, DPTR setup 0x7e98, lookup and comparison 0x6ccd–0x6cdb.",
++    },
++  ];
++
++  return definitions.map(({ address, name, confidence, purpose, activation, evidence }) => {
++    const raw = bytes[address];
++    const map = EcuMap.fromValues({
++      name,
++      category: MapCategories.Idle,
++      address,
++      dataAddress: address,
++      rawValues: [raw],
++      values: [CIdleTarget.converter(raw)],
++      converter: CIdleTarget,
++    });
++    map.interpretation = { confidence, purpose, activation, evidence };
++    return map;
++  });
++};
+diff --git a/tests/idle-overrides.test.ts b/tests/idle-overrides.test.ts
+new file mode 100644
+--- /dev/null
++++ b/tests/idle-overrides.test.ts
+@@ -0,0 +1,86 @@
++import { describe, expect, it } from "vitest";
++import { findIdleOverrides } from "../src/utils/idle-overrides";
++import { previewEdit } from "../src/utils/rom-editor";
++import { buildXdf } from "../src/utils/xdf";
++import { MapCategories } from "../src/models/map";
++
++const fixture = () => {
++  const bytes = new Uint8Array(0x8000);
++  const write = (at: number, hex: string) =>
++    bytes.set(
++      Array.from({ length: hex.length / 2 }, (_, i) =>
++        parseInt(hex.slice(i * 2, i * 2 + 2), 16)
++      ),
++      at
++    );
++  write(0x217e, "127e98026ca4");
++  write(0x7e98, "75734675748e78ba9043cc");
++  write(
++    0x6cbd,
++    "7a043004077a023006027a03120400fd20040c300609740293b505004001fd740493b53600500cf5f074059325f0b536005003b3927630760c740093b5050072044002f505"
++  );
++  bytes[0x43cc] = 0x5a;
++  bytes[0x43ce] = 0x5a;
++  return bytes;
++};
++
++describe("idle override scalar detection", () => {
++  it("exposes both independent calibrations and distinguishes evidence", () => {
++    const maps = findIdleOverrides(fixture());
++    expect(maps.map((map) => map.dataAddress)).toEqual([0x43cc, 0x43ce]);
++    expect(maps.map((map) => map.values)).toEqual([[900], [900]]);
++    expect(maps.every((map) => map.category === MapCategories.Idle)).toBe(true);
++    expect(maps.map((map) => map.interpretation?.confidence)).toEqual([
++      "Firmware-linked", "Estimated",
++    ]);
++  });
++
++  it("does not require factory calibration values", () => {
++    const bytes = fixture();
++    bytes[0x43cc] = 85;
++    bytes[0x43ce] = 100;
++    expect(findIdleOverrides(bytes).map((map) => map.values)).toEqual([
++      [850], [1000],
++    ]);
++  });
++
++  it("rejects unsupported sizes and unmatched firmware", () => {
++    expect(findIdleOverrides(new Uint8Array(0x10000))).toEqual([]);
++    expect(findIdleOverrides(new Uint8Array(0x8000))).toEqual([]);
++    for (const address of [0x217e, 0x7e98, 0x6cbd]) {
++      const bytes = fixture();
++      bytes[address] ^= 1;
++      expect(findIdleOverrides(bytes)).toEqual([]);
++    }
++  });
++
++  it("edits exactly one byte with the RPM conversion and refreshes", () => {
++    const bytes = fixture();
++    const [minimum, threshold] = findIdleOverrides(bytes);
++    const edit = previewEdit(bytes, minimum, {
++      dataAddress: minimum.dataAddress,
++      index: 0,
++      format: "converted",
++      value: 850,
++    });
++    expect(edit.changes).toEqual([{ address: 0x43cc, before: 90, after: 85 }]);
++    expect(edit.storedValue).toBe(850);
++    bytes[0x43cc] = 85;
++    minimum.refresh(bytes);
++    threshold.refresh(bytes);
++    expect(minimum.values).toEqual([850]);
++    expect(threshold.values).toEqual([900]);
++  });
++
++  it("exports both scalar addresses and the RPM equation in XDF", () => {
++    const maps = findIdleOverrides(fixture());
++    const xdf = buildXdf({
++      maps,
++      groups: [{ name: "Idle", category: MapCategories.Idle }],
++      romSize: 0x8000,
++    });
++    expect(xdf).toContain('mmedaddress="0x43cc"');
++    expect(xdf).toContain('mmedaddress="0x43ce"');
++    expect(xdf).toContain('equation="X*10"');
++  });
++});
