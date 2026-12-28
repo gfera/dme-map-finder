@@ -50,18 +50,20 @@ export const findIdleOverrides = (bytes: ArrayLike<number>): EcuMap[] => {
     },
   ];
 
-  return definitions.map(({ address, name, confidence, purpose, activation, evidence }) => {
-    const raw = bytes[address];
-    const map = EcuMap.fromValues({
-      name,
-      category: MapCategories.Idle,
-      address,
-      dataAddress: address,
-      rawValues: [raw],
-      values: [CIdleTarget.converter(raw)],
-      converter: CIdleTarget,
-    });
-    map.interpretation = { confidence, purpose, activation, evidence };
-    return map;
-  });
+  return definitions.map(
+    ({ address, name, confidence, purpose, activation, evidence }) => {
+      const raw = bytes[address];
+      const map = EcuMap.fromValues({
+        name,
+        category: MapCategories.Idle,
+        address,
+        dataAddress: address,
+        rawValues: [raw],
+        values: [CIdleTarget.converter(raw)],
+        converter: CIdleTarget,
+      });
+      map.interpretation = { confidence, purpose, activation, evidence };
+      return map;
+    }
+  );
 };

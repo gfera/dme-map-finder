@@ -31,7 +31,8 @@ describe("idle override scalar detection", () => {
     expect(maps.map((map) => map.values)).toEqual([[900], [900]]);
     expect(maps.every((map) => map.category === MapCategories.Idle)).toBe(true);
     expect(maps.map((map) => map.interpretation?.confidence)).toEqual([
-      "Firmware-linked", "Estimated",
+      "Firmware-linked",
+      "Estimated",
     ]);
   });
 
@@ -40,7 +41,8 @@ describe("idle override scalar detection", () => {
     bytes[0x43cc] = 85;
     bytes[0x43ce] = 100;
     expect(findIdleOverrides(bytes).map((map) => map.values)).toEqual([
-      [850], [1000],
+      [850],
+      [1000],
     ]);
   });
 

@@ -68,7 +68,7 @@ checksum.txt        origen del algoritmo de checksum de 32K
 1. `bun run lint`, `bun run lint:eslint` y `bun run test` en verde.
 2. Si cambiaste la detección y un número de `tests/rom.ts` se movió a propósito, actualizalo en el mismo
    cambio y explicá por qué. Si se movió sin querer, es una regresión.
-3. Si tocaste la UI o el XDF, probalo en un navegador real. Con `tests/fixtures/bertone.bin`: 214 mapas,
+3. Si tocaste la UI o el XDF, probalo en un navegador real. Con `tests/fixtures/bertone.bin`: 216 mapas,
    ECU `0261200987`, y `Ignition → Advance High (0x5743)` mide 12x7 con 12.75 en la primera celda. Un
    `POST` al abrir una segunda ROM es un bug.
 

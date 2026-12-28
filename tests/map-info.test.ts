@@ -24,8 +24,9 @@ describe("map interpretations", () => {
     ).toBe("Unknown");
   });
 
-  it("exposes temperature inputs and uncertainty for every ROM without discarding duplicate tables", () => {
-    for (const { file, total } of ROMS) {
+  it.each(ROMS)(
+    "exposes temperature inputs and uncertainty in $file without discarding duplicate tables",
+    ({ file, total }) => {
       const { all } = analyze(file);
       expect(all).toHaveLength(total);
       expect(
@@ -34,7 +35,7 @@ describe("map interpretations", () => {
       for (const map of all)
         expect(getMapInfo(map).activation.length).toBeGreaterThan(5);
     }
-  });
+  );
 
   it("retains caveats and output units in XDF exports", () => {
     const { all, buffer } = analyze("bertone.bin");
