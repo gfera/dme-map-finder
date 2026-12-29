@@ -20,10 +20,12 @@ export interface EditRequest {
   value: number;
   format: "raw" | "converted";
   axis?: "x" | "y";
+  operation?: "set" | "offset" | "percent";
 }
 export interface EditPreview {
   changes: ByteChange[];
   storedValue: number;
+  rounded: boolean;
   label: string;
 }
 
@@ -61,53 +63,92 @@ export const previewEdit = (
   map: EcuMap,
   request: EditRequest
 ): EditPreview => {
-  const { index, value, format } = request;
+  const result = previewValues(bytes, map, [request.index], request);
+  return {
+    changes: result.changes,
+    storedValue: result.stored[0],
+    rounded: result.rounded,
+    label: `${map.name}${
+      request.axis ? ` / ${request.axis.toUpperCase()} axis` : ""
+    } / cell ${request.index + 1}`,
+  };
+};
+
+/** Encode a selection against one snapshot, including simultaneous axis edits. */
+export const previewValues = (
+  bytes: Uint8Array,
+  map: EcuMap,
+  indices: number[],
+  {
+    value,
+    format,
+    axis: axisKey,
+    operation = "set",
+  }: Omit<EditRequest, "index" | "dataAddress">
+) => {
   if (!Number.isFinite(value)) throw new Error("Enter a finite number.");
-  const axis: MapAxis | null = request.axis
-    ? request.axis === "x"
+  const axis: MapAxis | null = axisKey
+    ? axisKey === "x"
       ? map.xAxis
       : map.yAxis
     : map.baseAxisMap;
-  if (request.axis && (!axis?.rawValues.length || map.isAxis))
+  if (axisKey && (!axis?.rawValues.length || map.isAxis))
     throw new Error("This axis has no stored breakpoints.");
   const address = axis ? axis.address + 2 : map.dataAddress;
   const count = axis ? axis.count : map.rawValues.length;
-  if (!Number.isInteger(index) || index < 0 || index >= count)
+  if (
+    indices.some(
+      (index) => !Number.isInteger(index) || index < 0 || index >= count
+    )
+  )
     throw new Error("Cell index is outside the table.");
   const raw = Array.from(bytes.slice(address, address + count));
   const converter =
     axis?.descriptor?.converter ?? (axis ? CBase : map.converter);
-  let storedValue = value;
-  if (format === "raw") {
-    if (!Number.isInteger(value) || value < 0 || value > 255)
-      throw new Error("A raw byte must be an integer from 0 to 255.");
-    raw[index] = value;
-  } else {
-    if (converter.name === "Unknown")
-      throw new Error("Physical units are unknown. Edit raw bytes instead.");
-    if (axis) {
-      const points = decoded(raw);
-      points[index] = nearestCode(
-        value,
-        converter.converter,
-        points[index],
-        256
-      );
-      storedValue = converter.converter(points[index]);
-      for (let i = 0; i < count; i++)
-        raw[i] = (i + 1 < count ? points[i + 1] : 256) - points[i];
+  const converted = format === "converted";
+  if (converted && converter.name === "Unknown")
+    throw new Error("Physical units are unknown. Edit raw bytes instead.");
+  const points = axis && converted ? decoded(raw) : raw;
+  let rounded = false;
+  const stored = indices.map((index) => {
+    const code = points[index];
+    const current = converted ? converter.converter(code) : code;
+    let requested = value;
+    if (operation === "offset") requested = current + value;
+    if (operation === "percent") requested = current * (1 + value / 100);
+    if (!Number.isFinite(requested))
+      throw new Error("The adjustment must produce a finite value.");
+    if (!converted) {
+      if (
+        requested < 0 ||
+        requested > 255 ||
+        (operation === "set" && !Number.isInteger(requested))
+      )
+        throw new Error("A raw byte must be an integer from 0 to 255.");
+      points[index] = Math.round(requested);
     } else {
-      raw[index] = nearestCode(value, converter.converter, raw[index]);
-      storedValue = converter.converter(raw[index]);
+      points[index] = nearestCode(
+        requested,
+        converter.converter,
+        code,
+        axis ? 256 : 255
+      );
     }
-  }
+    if (!axis && !Number.isFinite(converter.converter(points[index])))
+      throw new Error("This raw byte has no finite converted value.");
+    const result = converted
+      ? converter.converter(points[index])
+      : points[index];
+    rounded ||= result !== requested;
+    return result;
+  });
+  if (axis && converted)
+    for (let i = 0; i < count; i++)
+      raw[i] = (i + 1 < count ? points[i + 1] : 256) - points[i];
   if (raw.some((v) => !Number.isInteger(v) || v < 0 || v > 255))
     throw new Error(
       "Axis breakpoints must stay in ascending order and fit unsigned byte deltas."
     );
-  if (!axis && !Number.isFinite(converter.converter(raw[index]))) {
-    throw new Error("This raw byte has no finite converted value.");
-  }
   if (axis) {
     const sum = raw.reduce((a, b) => a + b, 0);
     if (sum <= 0 || sum > 256)
@@ -119,10 +160,8 @@ export const previewEdit = (
         ? []
         : [{ address: address + i, before: bytes[address + i], after }]
     ),
-    storedValue,
-    label: `${map.name}${
-      request.axis ? ` / ${request.axis.toUpperCase()} axis` : ""
-    } / cell ${index + 1}`,
+    stored,
+    rounded,
   };
 };
 

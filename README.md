@@ -21,6 +21,11 @@ definition (`.xdf`). The original file is never overwritten and ROM data stays i
   The ROM and XDF keep both original tables. Edit raw axis deltas in the individual maps.
 - Click a cell or axis breakpoint. Choose raw bytes or the available converted scale, inspect the
   stored-value preview, then apply. Unknown physical units remain raw; estimated units are labeled.
+- In the cell editor, use **Scope** to select a row, column, or the whole table. Set a value,
+  add or subtract an amount, or apply a signed percentage to each selected value. Use
+  **Adjust table** to start with the whole table selected. Each adjustment is one undo step.
+- Open any of the three AFM tables and select **AFM curve** to inspect all 256 ADC samples.
+  The curve shows relative airflow and overlays the reference ROM's curve when available.
 - Review byte changes, undo/redo, and **Save ROM copy**. The download includes an updated checksum.
   Edits live in memory; save before closing. Opening another ROM asks before discarding edits.
 
@@ -29,11 +34,12 @@ definition (`.xdf`). The original file is never overwritten and ROM data stays i
 1. Open the ROM you want to edit, then use **Compare ROM** to load a read-only reference.
    Filter the library by **Different from reference** or **Unmatched tables**.
 2. Open a physical table. If several reference tables fit, choose the address and coding branch.
-   Matching checks the name, category, dimensions, descriptors and conversion scales.
+   Matching checks the name, category, descriptors and conversion scales.
    These checks cannot establish that two calibrations are interchangeable.
-3. Blue numbers under changed values show the reference. When axes differ, cells are paired
-   by row and column. Check the coordinates before copying. The 2D curves overlay only when
-   the axes match. Otherwise use **Plot** to switch between ROMs.
+3. Blue numbers under changed values show the reference for tables with matching dimensions.
+   The grid pairs those cells by row and column. The 2D and 3D plots can interpolate in the
+   shared axis range, including tables with different dimensions. Use **Plot** to inspect
+   either ROM individually.
 4. Click a cell, choose **Copy reference**, review the preview and click **Apply value**.
    To replace the whole table, confirm **Copy table** or **Copy table + axes**.
    Each copy is one undo step. Click the changed byte count to review edits before saving.

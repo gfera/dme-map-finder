@@ -1,10 +1,11 @@
 import { matchTables, compareTable } from "../utils/rom-comparison";
 import { attachMapUsage } from "../utils/map-usage";
-import { findMapPairs } from "../utils/combined-map";
+import { findMapPairs, gridRows } from "../utils/combined-map";
 import {
   EditRequest,
   EditPreview,
   previewEdit as planEdit,
+  previewValues,
   validateEditedRom,
   exportEditedRom,
 } from "../utils/rom-editor";
@@ -22,7 +23,7 @@ import {
   isSupportedSize,
 } from "../utils/map-base";
 import { findRevLimiter } from "../utils/rev-limiter";
-import { findAFMMaps } from "../utils/afm";
+import { afmCurve, findAFMMaps } from "../utils/afm";
 import { findIdleOverrides } from "../utils/idle-overrides";
 
 interface LoadedFile {
@@ -36,6 +37,12 @@ type TableEdit = EditRequest & {
   combined?: boolean;
   linked?: Pick<EditRequest, "dataAddress" | "index">;
 };
+
+type RangeEdit = Pick<
+  TableEdit,
+  "dataAddress" | "format" | "operation" | "value" | "combined"
+> &
+  ({ scope: "row" | "column"; index: number } | { scope: "table" });
 
 export const useMainStore = defineStore("main", () => {
   const loadedBin = shallowRef<LoadedFile | null>(null);
@@ -74,6 +81,12 @@ export const useMainStore = defineStore("main", () => {
   );
 
   const fileName = computed(() => loadedBin.value?.name ?? "");
+  const afmAddress = shallowRef<number>();
+  const workingAfmCurve = computed(() =>
+    afmAddress.value === undefined
+      ? undefined
+      : afmCurve(workingBytes.value, afmAddress.value)
+  );
 
   type FileInput = Pick<LoadedFile, "name" | "buffer">;
   const parseFile = (payload: FileInput) => {
@@ -101,18 +114,26 @@ export const useMainStore = defineStore("main", () => {
     });
     const all = extractMaps(bytes, found);
     all.push(...findRevLimiter(buffer8Bit));
-    all.push(...findAFMMaps(buffer8Bit));
+    const afm = findAFMMaps(buffer8Bit);
+    all.push(...afm);
     const table = findPointerTables(bytes)[0];
     if (table) attachMapUsage(all, bytes, table);
     all.push(...findIdleOverrides(buffer8Bit));
 
-    return { file, found, all, ecu: findPartNumber(buffer8Bit) };
+    return {
+      file,
+      found,
+      all,
+      ecu: findPartNumber(buffer8Bit),
+      afmAddress: afm[0]?.dataAddress,
+    };
   };
 
   const reference = shallowRef<{
     name: string;
     ecu: string;
     matches: ReturnType<typeof matchTables>;
+    afmCurve?: number[];
   } | null>(null);
   const clearReference = () => {
     reference.value = null;
@@ -131,6 +152,10 @@ export const useMainStore = defineStore("main", () => {
       name: payload.name,
       ecu: parsed.ecu,
       matches: matchTables(maps.value, parsed.all, sameLayout),
+      afmCurve:
+        parsed.afmAddress === undefined
+          ? undefined
+          : afmCurve(parsed.file.buffer8Bit, parsed.afmAddress),
     };
     return true;
   };
@@ -167,6 +192,7 @@ export const useMainStore = defineStore("main", () => {
     loadedBin.value = file;
     clearReference();
     workingBytes.value = buffer8Bit.slice();
+    afmAddress.value = parsed.afmAddress;
     history.value = [];
     future.value = [];
     ecuNumber.value = ecu;
@@ -265,10 +291,69 @@ export const useMainStore = defineStore("main", () => {
   const applyEdit = (request: TableEdit) => {
     commit(planTransaction(request));
   };
+  const planRangeEdit = (request: RangeEdit) => {
+    const map = maps.value.find(
+      (map) => map.dataAddress === request.dataAddress
+    );
+    if (!map) throw new Error("Select a map from the loaded ROM.");
+    const pair = request.combined
+      ? pairs.value.find(
+          ({ low, high }) =>
+            low.dataAddress === map.dataAddress ||
+            high.dataAddress === map.dataAddress
+        )
+      : undefined;
+    if (request.combined && !pair)
+      throw new Error("These maps no longer share a grid.");
+    const grid = gridRows(map, pair);
+    const cells =
+      request.scope === "row"
+        ? grid[request.index]?.cells
+        : request.scope === "column"
+        ? grid.flatMap(({ cells }) =>
+            cells[request.index] ? [cells[request.index]] : []
+          )
+        : grid.flatMap(({ cells }) => cells);
+    if (!cells?.length) throw new Error("Select a row or column in the table.");
+    const indices = new Map<EcuMap, Set<number>>();
+    for (const target of cells.flat()) {
+      for (const { map, index } of target.linked
+        ? [target, target.linked]
+        : [target]) {
+        const selection = indices.get(map) ?? new Set<number>();
+        selection.add(index);
+        indices.set(map, selection);
+      }
+    }
+    const results = Array.from(indices, ([map, selection]) =>
+      previewValues(workingBytes.value, map, [...selection], request)
+    );
+    const values = results.flatMap(({ stored }) => stored);
+    return {
+      label: `${pair ? pair.name + " LOW + HIGH" : map.name} / ${
+        request.scope
+      }`,
+      changes: results.flatMap(({ changes }) => changes),
+      count: values.length,
+      min: Math.min(...values),
+      max: Math.max(...values),
+      rounded: results.some(({ rounded }) => rounded),
+    };
+  };
+  const previewRangeEdit = (request: RangeEdit) => {
+    const preview = planRangeEdit(request);
+    validateTransaction(preview);
+    return preview;
+  };
+  const applyRangeEdit = (request: RangeEdit) => commit(planRangeEdit(request));
   const copyTable = (address: number, includeAxes = false) => {
     const comparison = comparisons.value.get(address);
     if (!comparison) throw new Error("Select a compatible reference table.");
-    const { source, changes, axesDiffer } = comparison;
+    const { source, changes, axesDiffer, sameShape } = comparison;
+    if (!sameShape)
+      throw new Error(
+        "Tables with different dimensions can only be compared in a plot."
+      );
     if (axesDiffer && !includeAxes)
       throw new Error("The breakpoints differ. Copy the axes with the table.");
     if (source.values.some((value) => !Number.isFinite(value)))
@@ -344,6 +429,7 @@ export const useMainStore = defineStore("main", () => {
   };
 
   return {
+    workingAfmCurve,
     reference,
     loadReference,
     clearReference,
@@ -357,6 +443,8 @@ export const useMainStore = defineStore("main", () => {
     canRedo,
     previewEdit,
     applyEdit,
+    previewRangeEdit,
+    applyRangeEdit,
     undo,
     redo,
     resetEdits,

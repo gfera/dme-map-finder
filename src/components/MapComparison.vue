@@ -21,15 +21,16 @@
           :key="candidate.dataAddress"
           :value="candidate.dataAddress"
         >
-          {{ candidate.dataAddressString }} · {{ getMapInfo(candidate).selectionLabel }}
+          {{ candidate.dataAddressString }} · {{ candidate.xAxis.count }} × {{ candidate.yAxis.count }} · {{ getMapInfo(candidate).selectionLabel }}
         </option>
       </select>
       <template v-if="comparison">
-        <span v-if="!comparison.changes.length">Identical values and axes</span>
+        <span v-if="!comparison.sameShape">Different dimensions · compare in {{ comparison.source.yAxis.count > 1 ? "2D or 3D" : "2D" }}</span>
+        <span v-else-if="!comparison.changes.length">Identical values and axes</span>
         <template v-else>
           <span>{{ comparison.dataCount }} different data {{ comparison.dataCount === 1 ? "byte" : "bytes" }}</span>
           <span
-            v-if="comparison.axesDiffer"
+            v-if="comparison.axesDiffer && tableView"
             class="pair-warning"
           >Axes differ · compared by position</span>
           <span
@@ -67,7 +68,7 @@
       </template>
       <span v-else>Check the coding branch before choosing a source.</span>
     </template>
-    <span v-else>No reference with matching name, dimensions, descriptors and scales.</span>
+    <span v-else>No reference with matching name, axis types and scales.</span>
     <span
       v-if="error"
       role="alert"

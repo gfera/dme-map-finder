@@ -132,7 +132,7 @@
           @click="$emit('select', item)"
         >
           <span :title="item.map.name"><b
-            v-if="store.comparisons.get(item.map.dataAddress)?.changes.length"
+            v-if="store.comparisons.get(item.map.dataAddress)?.different"
             class="diff-dot"
             aria-label="Different from reference"
           >◆ </b>{{ item.map.name
@@ -234,7 +234,7 @@ const groups = computed(() =>
             map.usage?.selection.status === "inactive-variant") ||
           (kind.value === "calibration" && !map.isAxis) ||
           (kind.value === "different" &&
-            !!store.comparisons.get(map.dataAddress)?.changes.length) ||
+            store.comparisons.get(map.dataAddress)?.different) ||
           (kind.value === "unmatched" &&
             !store.comparisons.has(map.dataAddress)) ||
           (kind.value === "axis" && map.isAxis) ||

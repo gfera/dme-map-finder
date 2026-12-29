@@ -159,7 +159,7 @@ const store = useMainStore();
 const review = ref(false);
 const different = computed(
   () =>
-    Array.from(store.comparisons.values()).filter((c) => c.changes.length)
+    Array.from(store.comparisons.values()).filter((c) => c.different)
       .length
 );
 const message = ref("");

@@ -111,6 +111,19 @@ describe("ROM comparison", () => {
     ).toHaveLength(0);
   });
 
+  it("accepts resolved tables with different dimensions for plots and blocks copying by index", () => {
+    const store = useMainStore();
+    store.loadFile(file());
+    store.loadReference(file("m42b18_070.bin"));
+    store.selectReference(0x4891, 0x4be6);
+    const match = store.comparisons.get(0x4891);
+    expect(match?.source.xAxis.count).toBe(6);
+    expect(match?.sameShape).toBe(false);
+    expect(match?.different).toBe(true);
+    expect(() => store.copyTable(0x4891, true)).toThrow(/dimensions/);
+    expect(store.changes).toHaveLength(0);
+  });
+
   it("rejects a partial AFM transfer that breaks the combined curve without clearing redo", () => {
     const store = useMainStore();
     store.loadFile(file());

@@ -5,6 +5,21 @@ export interface AFMBlock {
   references: number[];
 }
 
+const signedExponent = (byte: number) => (byte < 128 ? byte : byte - 256);
+const afmValue = (mantissa: number, exponent: number, fine: number) =>
+  fine * mantissa * 2 ** signedExponent(exponent);
+
+/** Proportional output for every 8-bit ADC code, on a common scale across ROMs. */
+export const afmCurve = (bytes: Uint8Array, address: number) =>
+  Array.from({ length: 256 }, (_, adc) => {
+    const segment = adc >> 5;
+    return afmValue(
+      bytes[address + segment],
+      bytes[address + 8 + segment],
+      bytes[address + 16 + (adc & 31)]
+    );
+  });
+
 /**
  * The observed AFM format is 8 normalized mantissas, 8 signed exponents and
  * 32 fine samples. Its reconstructed 256-sample curve must increase smoothly,
@@ -13,10 +28,7 @@ export interface AFMBlock {
 const isAFMBlock = (buffer: Uint8Array, address: number) => {
   if (address < 0 || address + 48 > buffer.length) return false;
   const mantissas = buffer.subarray(address, address + 8);
-  const exponents = Array.from(
-    buffer.subarray(address + 8, address + 16),
-    (value) => (value < 128 ? value : value - 256)
-  );
+  const exponents = buffer.subarray(address + 8, address + 16);
   const fine = buffer.subarray(address + 16, address + 48);
   if (
     mantissas.some((value) => value < 128) ||
@@ -26,7 +38,7 @@ const isAFMBlock = (buffer: Uint8Array, address: number) => {
   let previous = 0;
   for (let segment = 0; segment < 8; segment++) {
     for (const sample of fine) {
-      const value = sample * mantissas[segment] * 2 ** exponents[segment];
+      const value = afmValue(mantissas[segment], exponents[segment], sample);
       // Fixtures have ~1.8% steps. 10% allows rounding/tuning, not discontinuities.
       if (previous && (value <= previous || value / previous > 1.1))
         return false;

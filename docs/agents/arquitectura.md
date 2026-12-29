@@ -117,15 +117,17 @@ borra la historia ni cambia el archivo base de comparación.
 ### Comparación local
 
 `loadReference` usa el mismo análisis que `loadFile`, sin tocar la ROM de trabajo ni el historial.
-`utils/rom-comparison.ts` busca candidatas por nombre, categoría, dimensiones, descriptores y
+`utils/rom-comparison.ts` busca candidatas por nombre, categoría, descriptores y
 ecuaciones. Si coinciden ECU, tamaño y lista de punteros, elige la misma `dataAddress` entre
 las candidatas. Entre layouts distintos sólo asigna automáticamente coincidencias únicas en ambas
-ROMs con categoría conocida. El usuario puede seleccionar una candidata por dirección. La coincidencia
+ROMs con categoría conocida, dando prioridad a las de igual tamaño. El usuario puede seleccionar
+una candidata por dirección. La coincidencia
 estructural no demuestra que dos calibraciones sean intercambiables.
 
 `comparisons` compara los bytes actuales y los deltas de cada tabla física con la referencia.
 Los conteos incluyen tablas de ejes, por lo que un cambio puede afectar varias tablas.
-Si difieren los ejes, se compara por posición, sin interpolación. La copia de una celda usa el
+Si difieren los ejes, la grilla compara por posición. Las tablas con dimensiones distintas
+se comparan sólo en los gráficos. La copia de una celda usa el
 editor con previsualización. La de una tabla exige incluir los ejes si difieren y valida el
 conjunto en una transacción. La vista LOW + HIGH remite a cada tabla física para copiar.
 Abrir otra ROM principal con éxito descarta la referencia. Retirarla deja intactas las copias.
@@ -162,7 +164,10 @@ Un solo store, `useMainStore`.
   Los ejes siempre muestran valores convertidos. Las etiquetas de pantalla completan metadatos heredados
   de ignition (°BTDC), RPM (rpm) y AFR, sin cambiar las ecuaciones ni los metadatos XDF.
 - `MapChart.vue`: curvas SVG 2D por fila y superficie 3D giratoria para dos ejes. Conserva las dos
-  filas del límite LOW/HIGH. En 2D superpone la referencia sólo si coinciden los ejes.
+  filas del límite LOW/HIGH. `map-interpolation.ts` alinea las curvas y superficies dentro
+  del dominio compartido mediante interpolación lineal o bilineal.
+- `AfmChart.vue` toma el bloque detectado en cada ROM y muestra 256 muestras en la misma escala
+  relativa. La curva de trabajo se recalcula con cada edición.
 - En pantallas de hasta 700px la biblioteca se apila sobre el inspector; la tabla conserva scroll horizontal.
 
 ## Exportación XDF

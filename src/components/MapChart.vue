@@ -4,17 +4,26 @@
     :aria-label="mode + ' calibration plot'"
   >
     <div class="chart-tools">
-      <label v-if="reference && !overlay">
+      <label v-if="reference">
         Plot
-        <select v-model="showReference">
-          <option :value="false">Working ROM</option>
-          <option :value="true">Reference</option>
+        <select v-model="plot">
+          <option
+            v-if="canOverlay"
+            value="both"
+          >Both ROMs</option>
+          <option value="working">Working ROM</option>
+          <option value="reference">Reference</option>
         </select>
       </label>
+      <span v-if="reference && !canOverlay">Overlay unavailable for these axes</span>
+      <span v-if="overlay && aligned?.interpolated">Interpolated within the shared range</span>
       <template v-if="mode === '2D'">
         <label v-if="series.length > 1">
           {{ map.yAxis.label }}
-          <select v-model="row">
+          <select
+            :value="rowIndex"
+            @change="row = Number(($event.target as HTMLSelectElement).value)"
+          >
             <option
               v-for="(line, i) in series"
               :key="i"
@@ -24,14 +33,7 @@
             </option>
           </select>
         </label>
-        <span
-          v-if="overlay"
-          class="chart-key"
-        >Working ROM</span>
-        <span
-          v-if="overlay"
-          class="chart-key reference"
-        >Reference</span>
+        <span v-else-if="map.yAxis.count > 1">{{ map.yAxis.label }} {{ active.label }}</span>
       </template>
       <template v-else>
         <label>Rotation <input
@@ -45,86 +47,28 @@
         </button>
         <span>Drag to rotate</span>
       </template>
-      <output>{{ pointLabel || "Hover over a point to inspect its value" }}</output>
+      <span
+        v-if="overlay"
+        class="chart-key"
+      >Working ROM</span>
+      <span
+        v-if="overlay"
+        class="chart-key reference"
+      >Reference</span>
+      <output v-if="mode === '3D'">{{ pointLabel || "Hover over a point to inspect its value" }}</output>
     </div>
     <p v-if="!finite">
       A value cannot be plotted. Switch to raw bytes.
     </p>
-    <svg
+    <LinePlot
       v-else-if="mode === '2D'"
-      viewBox="0 0 800 330"
-      role="img"
-      :aria-label="map.name + ' by ' + (map.xAxis.label || 'index')"
-    >
-      <g
-        v-for="tick in 6"
-        :key="tick"
-      >
-        <line
-          x1="68"
-          x2="768"
-          :y1="26 + (tick-1)*52"
-          :y2="26 + (tick-1)*52"
-        />
-        <text
-          x="57"
-          :y="30 + (tick-1)*52"
-          text-anchor="end"
-        >{{ tickValue((6-tick)/5) }}</text>
-      </g>
-      <g
-        v-for="i in ticks(x, 700, 45)"
-        :key="i"
-      >
-        <line
-          :x1="px(i)"
-          :x2="px(i)"
-          y1="26"
-          y2="286"
-        />
-        <text
-          :x="px(i)"
-          y="309"
-        >{{ x[i] }}</text>
-      </g>
-      <polygon
-        :points="'68,286 ' + path(active.values) + ' 768,286'"
-        fill="#0d786b10"
-      />
-      <polyline :points="path(active.values)" />
-      <polyline
-        v-if="overlay"
-        :points="path(referenceValues)"
-        class="reference"
-      />
-      <g
-        v-for="(value,i) in active.values"
-        :key="i"
-      >
-        <circle
-          v-if="overlay"
-          :cx="px(i)"
-          :cy="py(referenceValues[i])"
-          r="3.5"
-          fill="#bc580f"
-        />
-        <circle
-          :cx="px(i)"
-          :cy="py(value)"
-          r="4.5"
-          fill="#0d786b"
-          stroke="white"
-        />
-        <rect
-          :x="px(i)-10"
-          y="15"
-          width="20"
-          height="282"
-          fill="transparent"
-          @pointerenter="pointLabel = describe(active, i)"
-        />
-      </g>
-    </svg>
+      :key="row"
+      :x="x"
+      :values="active.values"
+      :reference="overlay ? referenceValues : undefined"
+      :label="map.name + ' by ' + axisLabel"
+      :axis-label="axisLabel"
+    />
     <svg
       v-else
       viewBox="0 0 800 430"
@@ -174,6 +118,12 @@
         stroke-width="0.8"
         stroke-linejoin="round"
       />
+      <polygon
+        v-for="face in surface.referenceFaces"
+        :key="'ref-' + face.id"
+        :points="face.points"
+        class="reference-mesh"
+      />
       <circle
         v-for="(point,i) in surface.points"
         :key="i"
@@ -190,6 +140,8 @@
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
 import type { EcuMap } from "@/models/map";
+import LinePlot from "./LinePlot.vue";
+import { alignPlots, plotGrid } from "@/utils/map-interpolation";
 import type { MapPair } from "@/utils/combined-map";
 
 const props = defineProps<{
@@ -197,72 +149,95 @@ const props = defineProps<{
   map: EcuMap;
   pair?: MapPair;
   reference?: EcuMap;
-  axesDiffer?: boolean;
   raw: boolean;
 }>();
 const angle = ref(32);
 const row = ref(0);
 const pointLabel = ref("");
-const showReference = ref(false);
-const overlay = computed(
-  () => props.mode === "2D" && props.reference && !props.axesDiffer
+const plot = ref<"both" | "working" | "reference">("both");
+const aligned = computed(
+  () =>
+    props.reference &&
+    alignPlots(
+      plotGrid(props.map, props.raw),
+      plotGrid(props.reference, props.raw)
+    )
 );
-watch([() => props.reference, () => props.mode, overlay], () => {
-  showReference.value = false;
-});
-const displayed = computed(() =>
-  showReference.value && props.reference ? props.reference : props.map
+const canOverlay = computed(
+  () =>
+    !!aligned.value &&
+    (props.mode === "2D" ||
+      (aligned.value.x.length > 1 && aligned.value.y.length > 1))
 );
-const x = computed(() => displayed.value.xAxis.values);
-const valuesOf = (map: EcuMap) => (props.raw ? map.rawValues : map.values);
-// Keep both banks at the shared load so a discontinuity never disappears.
-const series = computed(() => {
-  const maps = props.pair
-    ? [props.pair.low, props.pair.high]
-    : [displayed.value];
-  return maps.flatMap((map, bank) =>
-    Array.from({ length: map.yAxis.count }, (_, i) => ({
-      load: map.yAxis.values[i] ?? 0,
-      label: [
-        props.pair && (bank ? "HIGH" : "LOW"),
-        map.yAxis.values[i],
-        map.yAxis.descriptor?.unit,
-      ]
-        .filter((v) => v !== undefined)
-        .join(" "),
-      values: x.value.map((_, col) => valuesOf(map)[col * map.yAxis.count + i]),
-    }))
-  );
-});
-const active = computed(() => series.value[row.value] ?? series.value[0]);
-const referenceValues = computed(() => {
-  const map = props.reference;
-  return map && overlay.value
-    ? x.value.map((_, col) => valuesOf(map)[col * map.yAxis.count + row.value])
-    : [];
-});
+const overlay = computed(() => plot.value === "both" && canOverlay.value);
 watch(
-  () => props.pair,
+  [canOverlay, () => props.reference, () => props.mode],
   () => {
-    row.value = 0;
-  }
+    plot.value = canOverlay.value ? "both" : "working";
+  },
+  { immediate: true }
 );
-watch([series, row, referenceValues, angle], () => {
+const displayed = computed(() =>
+  plot.value === "reference" && props.reference ? props.reference : props.map
+);
+const x = computed(() =>
+  overlay.value && aligned.value
+    ? aligned.value.x
+    : displayed.value.xAxis.values
+);
+const axisLabel = computed(() =>
+  [props.map.xAxis.label || "Index", props.map.xAxis.descriptor?.unit]
+    .filter(Boolean)
+    .join(" ")
+);
+const splitRows = (values: number[], y: number[], bank?: string) =>
+  y.map((load, i) => ({
+    load,
+    label: [bank, load, props.map.yAxis.descriptor?.unit]
+      .filter((v) => v !== undefined)
+      .join(" "),
+    values: x.value.map((_, col) => values[col * y.length + i]),
+  }));
+const series = computed(() => {
+  if (overlay.value && aligned.value)
+    return splitRows(aligned.value.working, aligned.value.y);
+  // Keep both banks at the shared load so a discontinuity never disappears.
+  if (props.pair)
+    return [
+      ...splitRows(
+        plotGrid(props.pair.low, props.raw).values,
+        props.pair.low.yAxis.values,
+        "LOW"
+      ),
+      ...splitRows(
+        plotGrid(props.pair.high, props.raw).values,
+        props.pair.high.yAxis.values,
+        "HIGH"
+      ),
+    ];
+  const grid = plotGrid(displayed.value, props.raw);
+  return splitRows(grid.values, grid.y);
+});
+const referenceRows = computed(() =>
+  overlay.value && aligned.value
+    ? splitRows(aligned.value.reference, aligned.value.y)
+    : []
+);
+const rowIndex = computed(() => Math.min(row.value, series.value.length - 1));
+const active = computed(() => series.value[rowIndex.value]);
+const referenceValues = computed(
+  () => referenceRows.value[rowIndex.value]?.values
+);
+watch([() => props.pair, () => props.reference, plot], () => {
+  row.value = 0;
+});
+watch([series, row, referenceRows, angle], () => {
   pointLabel.value = "";
 });
-const describe = (line: typeof active.value, i: number) =>
-  [
-    `X ${x.value[i]}`,
-    line.label,
-    `Value ${line.values[i]}`,
-    referenceValues.value.length ? `Ref ${referenceValues.value[i]}` : "",
-  ]
-    .filter(Boolean)
-    .join(" · ");
-const data = computed(() => [
-  ...series.value.flatMap((line) => line.values),
-  ...referenceValues.value,
-]);
+const format = (value: number) => Number(value.toPrecision(6));
+const data = computed(() =>
+  [...series.value, ...referenceRows.value].flatMap((line) => line.values)
+);
 const finite = computed(() => data.value.every(Number.isFinite));
 const limits = computed(() => {
   const min = Math.min(...data.value);
@@ -289,11 +264,6 @@ const ticks = (axis: number[], width: number, spacing: number) => {
   result.push(axis.length - 1);
   return result;
 };
-const px = (i: number) => 68 + fraction(x.value, i) * 700;
-const py = (v: number) => 286 - height(v) * 260;
-const path = (values: number[]) =>
-  values.map((v, i) => `${px(i)},${py(v)}`).join(" ");
-
 let drag: { x: number; angle: number } | undefined;
 const startDrag = (event: PointerEvent) => {
   (event.currentTarget as SVGElement).setPointerCapture(event.pointerId);
@@ -369,29 +339,46 @@ const surface = computed(() => {
       };
     }),
   ];
-  const points = series.value.map((line, j) =>
-    line.values.map((value, i) => ({
-      ...project(fraction(x.value, i), fraction(loads, j), height(value)),
-      z: height(value),
-      label: describe(line, i),
-    }))
-  );
-  const faces = points
-    .slice(1)
-    .flatMap((line, j) =>
-      line.slice(1).map((p, i) => {
-        const corners = [points[j][i], points[j][i + 1], p, line[i]];
-        const z = corners.reduce((sum, point) => sum + point.z, 0) / 4;
-        return {
-          id: `${j}-${i}`,
-          depth: (corners[0].depth + p.depth) / 2,
-          points: coords(corners),
-          fill: `hsl(${192 - z * 40} 56% ${87 - z * 49}%)`,
-        };
-      })
-    )
-    .sort((a, b) => b.depth - a.depth);
-  return { levels, grid, faces, points: points.flat() };
+  const projectRows = (rows: typeof series.value) =>
+    rows.map((line, j) =>
+      line.values.map((value, i) => ({
+        ...project(fraction(x.value, i), fraction(loads, j), height(value)),
+        z: height(value),
+        label: [
+          `X ${x.value[i]}`,
+          `Y ${line.label}`,
+          `Value ${format(value)}`,
+          referenceRows.value[j] &&
+            `Reference ${format(referenceRows.value[j].values[i])}`,
+        ]
+          .filter(Boolean)
+          .join(" · "),
+      }))
+    );
+  const mesh = (points: ReturnType<typeof projectRows>) =>
+    points
+      .slice(1)
+      .flatMap((line, j) =>
+        line.slice(1).map((p, i) => {
+          const corners = [points[j][i], points[j][i + 1], p, line[i]];
+          const z = corners.reduce((sum, point) => sum + point.z, 0) / 4;
+          return {
+            id: `${j}-${i}`,
+            depth: (corners[0].depth + p.depth) / 2,
+            points: coords(corners),
+            fill: `hsl(${192 - z * 40} 56% ${87 - z * 49}%)`,
+          };
+        })
+      )
+      .sort((a, b) => b.depth - a.depth);
+  const points = projectRows(series.value);
+  return {
+    levels,
+    grid,
+    faces: mesh(points),
+    referenceFaces: mesh(projectRows(referenceRows.value)),
+    points: points.flat(),
+  };
 });
 </script>
 
@@ -413,6 +400,6 @@ svg { display: block; width: 100%; min-width: 500px; max-height: clamp(290px, 10
 .vertex:hover { fill: #0d463e; stroke: white; }
 line, .guide { stroke: #dce7e8; stroke-width: 1; }
 polyline { stroke: #0d786b; stroke-width: 2.5; fill: none; }
-polyline.reference { stroke: #bc580f; stroke-dasharray: 6 5; }
+.reference-mesh { fill: none; stroke: #bc580f; stroke-width: 1.4; stroke-dasharray: 4 3; pointer-events: none; }
 text:not([text-anchor]) { text-anchor: middle; }
 </style>
