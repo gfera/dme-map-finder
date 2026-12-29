@@ -788,3 +788,65 @@ export const analyzeFirmwareUsage = (
 
   return { coding, lists, lookupSites: everything.sites.size, uses };
 };
+
+/** Only the reviewed Bertone list writers have a verified BA mask.
+ * Reuse the normal trace so live conditions still keep both branches.
+ */
+export function bertoneProfiles(bytes: Uint8Array, coding: FirmwareCoding) {
+  if (bytes.length !== 0x8000 || coding.readerAddress !== 0x7a8c) return null;
+  // FNV-1a fingerprint of the selector routines, excluding editable data.
+  const fingerprint = bytes
+    .subarray(0x7b9d, 0x7f3c)
+    .reduce((hash, byte) => Math.imul(hash ^ byte, 16777619), 0x811c9dc5);
+  if (fingerprint >>> 0 !== 1843624625) return null;
+  const roots = [
+    0x7b9d, 0x7baa, 0x7bc8, 0x7c16, 0x7c4e, 0x7c6e, 0x7cb6, 0x7d5a, 0x7d6a,
+    0x7dcc, 0x7dfc, 0x7e40, 0x7e98, 0x7ebf, 0x7ed6, 0x7ee6, 0x7efa, 0x7f2c,
+  ];
+  const space = addressSpace(bytes);
+  const groups = new Map<
+    string,
+    { id: string; masks: number[]; lists: Set<number> }
+  >();
+  for (let mask = 0; mask <= 0x1e; mask += 2) {
+    const result = trace(space, { ...coding, variant: mask }, roots);
+    if (!result) return null;
+    const lists = new Set(
+      [...result.configurations.keys()].map((k) => splitConfiguration(k).list)
+    );
+    const key = [...lists].sort((a, b) => a - b).join(",");
+    const group = groups.get(key) ?? {
+      id: "P" + (groups.size + 1),
+      masks: [],
+      lists,
+    };
+    group.masks.push(mask);
+    groups.set(key, group);
+  }
+  return [...groups.values()];
+}
+
+export function codingRows(
+  profiles: ReturnType<typeof bertoneProfiles>,
+  usage: { coding: FirmwareCoding; selection: MapUse }
+) {
+  if (!profiles) return null;
+  const rows = profiles.map(({ id, masks, lists }) => ({
+    id,
+    masks,
+    current: masks.includes(usage.coding.variant & 0x1e),
+    compatible: usage.selection.slots.some((slot) => lists.has(slot.list)),
+  }));
+  if (
+    rows.find((row) => row.current)?.compatible !==
+    (usage.selection.status === "active")
+  )
+    return null;
+  const selected = new Set(
+    rows.filter((row) => row.compatible).flatMap((row) => row.masks)
+  );
+  const bits = [1, 2, 3, 4].filter((bit) =>
+    [...selected].some((mask) => !selected.has(mask ^ (1 << bit)))
+  );
+  return { rows, bits };
+}
