@@ -169,7 +169,8 @@ export const previewValues = (
 export const validateEditedRom = (
   original: Uint8Array,
   candidate: Uint8Array,
-  maps: EcuMap[]
+  maps: EcuMap[],
+  mode: "draft" | "export" = "export"
 ) => {
   if (original.length !== candidate.length)
     throw new Error("ROM size changed.");
@@ -222,7 +223,10 @@ export const validateEditedRom = (
       );
     }
   }
-  for (const detect of [findAFMMaps, findRevLimiter]) {
+  // AFM components may be edited separately but must reopen as one valid block.
+  const detectors =
+    mode === "draft" ? [findRevLimiter] : [findAFMMaps, findRevLimiter];
+  for (const detect of detectors) {
     if (
       detect(original)
         .map((m) => m.dataAddress)
@@ -232,7 +236,9 @@ export const validateEditedRom = (
         .join()
     )
       throw new Error(
-        "The edit would invalidate an AFM curve or RPM threshold. Keep the supported format and plausible range."
+        detect === findAFMMaps
+          ? "Cannot save until the AFM curve is valid and uniquely identifiable."
+          : "The edit would invalidate an RPM threshold."
       );
   }
 };

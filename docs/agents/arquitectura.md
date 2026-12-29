@@ -87,8 +87,10 @@ avance de la ROM y se aplica en `extractMaps`, aunque el análisis de uso falle.
 busca el byte representable más cercano (prefiere el byte actual en empates); no evalúa fórmulas XDF.
 Un breakpoint se reconstruye desde deltas, se modifica y se vuelve a codificar. Un cambio interior
 puede afectar dos bytes; se conserva el orden y la suma válida. Los bytes crudos deben ser enteros
-0–255. Se revalidan tabla de punteros, AFM y limitadores antes de aplicar/exportar. AFM conserva los
-límites de monotonicidad y salto del detector; no permite cualquier curva arbitraria.
+0–255. Se revalidan la tabla de punteros y los limitadores en cada edición.
+Las tres tablas AFM admiten cambios intermedios en memoria. Si la curva deja de ser válida,
+se indica el problema y se bloquea el guardado hasta corregirlo. Al exportar se exige que
+el detector vuelva a identificar el mismo bloque AFM único.
 
 El store conserva el original y una copia de trabajo. `previewEdit`/`applyEdit`, `undo`, `redo` y
 `resetEdits` mantienen transacciones de bytes. `refresh` actualiza valores a través de los objetos
