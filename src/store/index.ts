@@ -1,6 +1,6 @@
 import { matchTables, compareTable } from "../utils/rom-comparison";
 import { attachMapUsage } from "../utils/map-usage";
-import type { FirmwareUsage } from "../utils/firmware-usage";
+import { bertoneProfiles, type FirmwareUsage } from "../utils/firmware-usage";
 import { attachRuntimeConditions } from "../utils/map-runtime";
 import {
   compareTransmission,
@@ -59,6 +59,11 @@ export const useMainStore = defineStore("main", () => {
   const workingBytes = shallowRef<Uint8Array>(new Uint8Array());
   const coding = shallowRef<ReturnType<typeof transmissionCoding>>(null);
   const comparison = shallowRef<Comparison | null>(null);
+  const profiles = computed(() =>
+    loadedBin.value && originalUsage
+      ? bertoneProfiles(loadedBin.value.buffer8Bit, originalUsage.coding)
+      : null
+  );
   let originalUsage: FirmwareUsage | null = null;
   const prepareComparison = () => {
     if (!originalUsage || !loadedBin.value || !coding.value) return;
@@ -486,6 +491,7 @@ export const useMainStore = defineStore("main", () => {
 
   return {
     coding,
+    profiles,
     comparison,
     prepareComparison,
     switchTransmission,
