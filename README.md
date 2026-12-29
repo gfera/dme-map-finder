@@ -3,7 +3,7 @@
 Web app that opens the ROM dump (`.bin`, 32 KB or 64 KB) of a Bosch Motronic 1.x engine computer
 (BMW M42/M43), finds its calibration tables ("maps"), explains the evidence behind their labels, and lets you edit values locally.
 Save a new checksum-corrected ROM (`.bin`) or export a [TunerPro](https://www.tunerpro.net/)
-definition (`.xdf`). The original file is never overwritten and ROM data stays in your browser.
+definition (`.xdf`). The original file is only replaced if you pick it when saving, and ROM data stays in your browser.
 
 ## Inspect and edit
 
@@ -26,7 +26,9 @@ definition (`.xdf`). The original file is never overwritten and ROM data stays i
   **Adjust table** to start with the whole table selected. Each adjustment is one undo step.
 - Open any of the three AFM tables and select **AFM curve** to inspect all 256 ADC samples.
   The curve shows relative airflow and overlays the reference ROM's curve when available.
-- Review byte changes, undo/redo, and **Save ROM copy**. The download includes an updated checksum.
+- Review byte changes, undo/redo, and **Save ROM as…**. The saved file includes an updated checksum.
+  Chromium browsers with the system save dialog let you choose the folder and name; others ask for
+  the name and follow the browser's download settings.
   Edits live in memory; save before closing. Opening another ROM asks before discarding edits.
 
 ## Compare two ROMs

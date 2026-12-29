@@ -596,6 +596,7 @@ select:focus-visible,
 .edit-strip { margin: 12px 24px; }
 .edit-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
 .edit-strip p { margin: 7px 0; }
+.file-name-input { border: 1px solid #c1cfe1; border-radius: 4px; padding: 3px 6px; min-width: 260px; max-width: 100%; }
 .change-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); max-height: 200px; overflow: auto; gap: 4px; margin-top: 8px; }
 .cell-button { display: block; width: 100%; min-height: 29px; padding: 2px 4px; white-space: nowrap; cursor: pointer; border: 1px solid transparent; border-radius: 3px; }
 .cell-button:hover, .cell-button:focus-visible { border-color: #217d6f; outline: 2px solid #217d6f; }
