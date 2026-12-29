@@ -1,44 +1,20 @@
 <template>
   <main class="app-main">
     <Aside
+      v-show="!libraryHidden"
+      id="map-library"
       :active-address="activePair ? undefined : activeMap?.dataAddress"
       :combined-address="activePair?.low.dataAddress"
+      @hide="libraryHidden = true"
       @select="selectMap"
       @combine="selectAddress($event, true)"
     />
     <div class="workspace">
-      <section
-        v-if="store.loadedBin"
-        class="rom-strip"
-        aria-label="ROM information"
-      >
-        <div>
-          <span class="eyebrow">LOADED ROM</span><strong>{{ store.fileName }}</strong>
-        </div>
-        <div>
-          <span class="eyebrow">ECU NUMBER</span><strong class="mono">{{ store.ecuNumber || "Unknown" }}</strong>
-        </div>
-        <div>
-          <span class="eyebrow">ROM SIZE</span><strong>{{ store.loadedBin.buffer.byteLength / 1024 }} KB</strong>
-        </div>
-        <div class="checksum">
-          <UBadge
-            :color="checksumMatches ? 'success' : 'warning'"
-            variant="subtle"
-          >
-            {{
-              store.changes.length
-                ? "Checksum updates on save"
-                : checksumMatches
-                  ? "Checksum matches"
-                  : "Checksum mismatch"
-            }}
-          </UBadge><small>Stored {{ store.checksumCurrent }} · Calculated
-            {{ store.checksumNew }}</small>
-        </div>
-        <Transmission @select="selectAddress" />
-      </section>
-      <RomEdits />
+      <RomEdits
+        :library-hidden="libraryHidden"
+        @show-library="libraryHidden = false"
+        @select-address="selectAddress"
+      />
       <div
         v-if="store.openedMaps.length"
         class="map-tabs"
@@ -114,7 +90,10 @@
             modified.</small>
         </section>
       </div>
-      <footer class="workspace-footer">
+      <footer
+        v-if="!activeMap"
+        class="workspace-footer"
+      >
         <span>Motronic 1.x <span class="footer-divider">/</span> Calibration
           explorer</span><span>{{
           store.loadedBin
@@ -128,14 +107,13 @@
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
 import UContextMenu from "@nuxt/ui/components/ContextMenu.vue";
-import UBadge from "@nuxt/ui/components/Badge.vue";
 import { useMainStore } from "@/store";
 import type { AsideMap, EcuMap } from "@/models/map";
 import Map from "./Map.vue";
 import Aside from "./Aside.vue";
 import RomEdits from "./RomEdits.vue";
-import Transmission from "./Transmission.vue";
 const store = useMainStore();
+const libraryHidden = ref(false);
 const activeAddress = ref<number>();
 const combined = ref(new Set<number>());
 const pairFor = (map: EcuMap) =>
@@ -176,12 +154,10 @@ watch(
         combined.value.delete(address);
   }
 );
-const checksumMatches = computed(
-  () => store.checksumCurrent === store.checksumNew
-);
 watch(
   () => store.loadedBin,
   () => {
+    libraryHidden.value = false;
     activeAddress.value = undefined;
     combined.value.clear();
   }

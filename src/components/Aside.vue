@@ -4,12 +4,21 @@
     aria-label="Map browser"
   >
     <div class="sidebar-heading">
-      <span class="eyebrow">LIBRARY</span><UBadge
+      <span class="eyebrow">LIBRARY</span>
+      <UBadge
         color="neutral"
         variant="soft"
       >
         {{ store.maps.length }}
       </UBadge>
+      <button
+        v-if="store.loadedBin"
+        class="library-toggle"
+        aria-controls="map-library"
+        @click="$emit('hide')"
+      >
+        Hide library
+      </button>
     </div>
     <h2>Calibration maps</h2>
     <UInput
@@ -49,6 +58,18 @@
     >
       <option value="">
         All tables
+      </option>
+      <option
+        v-if="store.reference"
+        value="different"
+      >
+        Different from reference
+      </option>
+      <option
+        v-if="store.reference"
+        value="unmatched"
+      >
+        Unmatched tables
       </option>
       <option value="calibration">
         Calibration data (exclude axes)
@@ -110,7 +131,11 @@
           :aria-pressed="activeAddress === item.map.dataAddress"
           @click="$emit('select', item)"
         >
-          <span>{{ item.map.name
+          <span :title="item.map.name"><b
+            v-if="store.comparisons.get(item.map.dataAddress)?.different"
+            class="diff-dot"
+            aria-label="Different from reference"
+          >◆ </b>{{ item.map.name
           }}<small class="map-confidence">{{ getMapInfo(item.map).confidence
           }}{{
             temperatureInputs(item.map).length ? " · Temperature" : ""
@@ -140,7 +165,7 @@
     <div class="sidebar-footer">
       <span class="status-dot" />
       {{
-        store.loadedBin ? `${filteredCount} maps in view` : "Waiting for a ROM"
+        store.loadedBin ? `${filteredCount} ${filteredCount === 1 ? "map" : "maps"} in view` : "Waiting for a ROM"
       }}
     </div>
   </aside>
@@ -153,7 +178,11 @@ import { useMainStore } from "@/store";
 import { getMapInfo, temperatureInputs } from "@/utils/map-info";
 import type { AsideMap } from "@/models/map";
 defineProps<{ activeAddress?: number; combinedAddress?: number }>();
-defineEmits<{ select: [item: AsideMap]; combine: [address: number] }>();
+defineEmits<{
+  hide: [];
+  select: [item: AsideMap];
+  combine: [address: number];
+}>();
 const store = useMainStore();
 const search = ref("");
 const category = ref("");
@@ -164,6 +193,13 @@ watch(
     search.value = "";
     category.value = "";
     kind.value = "";
+  }
+);
+watch(
+  () => store.reference,
+  (value) => {
+    if (!value && ["different", "unmatched"].includes(kind.value))
+      kind.value = "";
   }
 );
 const availableGroups = computed(() =>
@@ -197,6 +233,10 @@ const groups = computed(() =>
           (kind.value === "other-coding" &&
             map.usage?.selection.status === "inactive-variant") ||
           (kind.value === "calibration" && !map.isAxis) ||
+          (kind.value === "different" &&
+            store.comparisons.get(map.dataAddress)?.different) ||
+          (kind.value === "unmatched" &&
+            !store.comparisons.has(map.dataAddress)) ||
           (kind.value === "axis" && map.isAxis) ||
           (kind.value === "temperature" && info.temperatures.length > 0) ||
           (kind.value === "linked" && info.confidence === "Firmware-linked") ||

@@ -1,3 +1,4 @@
+import { matchTables, compareTable } from "../utils/rom-comparison";
 import { attachMapUsage } from "../utils/map-usage";
 import type { FirmwareUsage } from "../utils/firmware-usage";
 import { attachRuntimeConditions } from "../utils/map-runtime";
@@ -8,11 +9,12 @@ import {
   transmissionName,
   type Comparison,
 } from "../utils/transmission";
-import { findMapPairs } from "../utils/combined-map";
+import { findMapPairs, gridRows } from "../utils/combined-map";
 import {
   EditRequest,
   EditPreview,
   previewEdit as planEdit,
+  previewValues,
   validateEditedRom,
   exportEditedRom,
 } from "../utils/rom-editor";
@@ -30,7 +32,7 @@ import {
   isSupportedSize,
 } from "../utils/map-base";
 import { findRevLimiter } from "../utils/rev-limiter";
-import { findAFMMaps } from "../utils/afm";
+import { afmCurve, findAFMMaps } from "../utils/afm";
 import { findIdleOverrides } from "../utils/idle-overrides";
 
 interface LoadedFile {
@@ -44,6 +46,12 @@ type TableEdit = EditRequest & {
   combined?: boolean;
   linked?: Pick<EditRequest, "dataAddress" | "index">;
 };
+
+type RangeEdit = Pick<
+  TableEdit,
+  "dataAddress" | "format" | "operation" | "value" | "combined"
+> &
+  ({ scope: "row" | "column"; index: number } | { scope: "table" });
 
 export const useMainStore = defineStore("main", () => {
   const loadedBin = shallowRef<LoadedFile | null>(null);
@@ -59,8 +67,9 @@ export const useMainStore = defineStore("main", () => {
       originalUsage
     );
   };
-  const history = shallowRef<EditPreview[]>([]);
-  const future = shallowRef<EditPreview[]>([]);
+  type Transaction = Pick<EditPreview, "changes" | "label">;
+  const history = shallowRef<Transaction[]>([]);
+  const future = shallowRef<Transaction[]>([]);
   const changes = computed(() => {
     const original = loadedBin.value?.buffer8Bit;
     return original
@@ -91,9 +100,15 @@ export const useMainStore = defineStore("main", () => {
   );
 
   const fileName = computed(() => loadedBin.value?.name ?? "");
+  const afmAddress = shallowRef<number>();
+  const workingAfmCurve = computed(() =>
+    afmAddress.value === undefined
+      ? undefined
+      : afmCurve(workingBytes.value, afmAddress.value)
+  );
 
-  /** Reads a ROM. On failure the previous ROM stays loaded and `loadError` says why. */
-  const loadFile = (payload: { name: string; buffer: ArrayBuffer }) => {
+  type FileInput = Pick<LoadedFile, "name" | "buffer">;
+  const parseFile = (payload: FileInput) => {
     const size = payload.buffer.byteLength;
     if (!isSupportedSize(size)) {
       loadError.value = `${payload.name}: unsupported size (${size} bytes). Expected a 32 KB or 64 KB ROM.`;
@@ -110,28 +125,104 @@ export const useMainStore = defineStore("main", () => {
     }
 
     loadError.value = "";
-    loadedBin.value = Object.freeze({
+    const file = Object.freeze({
       buffer,
       buffer8Bit,
       bytes,
       name: payload.name,
     });
+    const all = extractMaps(bytes, found);
+    all.push(...findRevLimiter(buffer8Bit));
+    const afm = findAFMMaps(buffer8Bit);
+    all.push(...afm);
+    const table = findPointerTables(bytes)[0];
+    const usage = table ? attachMapUsage(all, bytes, table) : null;
+    all.push(...findIdleOverrides(buffer8Bit));
+
+    return {
+      file,
+      found,
+      all,
+      usage,
+      ecu: findPartNumber(buffer8Bit),
+      afmAddress: afm[0]?.dataAddress,
+    };
+  };
+
+  const reference = shallowRef<{
+    name: string;
+    ecu: string;
+    matches: ReturnType<typeof matchTables>;
+    afmCurve?: number[];
+  } | null>(null);
+  const clearReference = () => {
+    reference.value = null;
+    loadError.value = "";
+  };
+  const loadReference = (payload: FileInput) => {
+    if (!loadedBin.value) return false;
+    const parsed = parseFile(payload);
+    if (!parsed) return false;
+    const sameLayout =
+      !!parsed.ecu &&
+      parsed.ecu === ecuNumber.value &&
+      parsed.file.buffer.byteLength === loadedBin.value.buffer.byteLength &&
+      parsed.found.join() === addresses.value.join();
+    reference.value = {
+      name: payload.name,
+      ecu: parsed.ecu,
+      matches: matchTables(maps.value, parsed.all, sameLayout),
+      afmCurve:
+        parsed.afmAddress === undefined
+          ? undefined
+          : afmCurve(parsed.file.buffer8Bit, parsed.afmAddress),
+    };
+    return true;
+  };
+  const selectReference = (address: number, sourceAddress: number) => {
+    const current = reference.value;
+    const match = current?.matches.get(address);
+    const selected = match?.candidates.find(
+      (m) => m.dataAddress === sourceAddress
+    );
+    if (!current || !match || !selected) return;
+    const matches = new Map(current.matches);
+    matches.set(address, { ...match, selected });
+    reference.value = { ...current, matches };
+  };
+  const comparisons = computed(() => {
+    const result = new Map<number, ReturnType<typeof compareTable>>();
+    const matches = reference.value?.matches;
+    if (matches) {
+      for (const group of mapGroups.value)
+        for (const { map } of group.items) {
+          const source = matches.get(map.dataAddress)?.selected;
+          if (source) result.set(map.dataAddress, compareTable(map, source));
+        }
+    }
+    return result;
+  });
+
+  /** A failed load leaves both ROMs and the edit history intact. */
+  const loadFile = (payload: FileInput) => {
+    const parsed = parseFile(payload);
+    if (!parsed) return false;
+    const { file, found, all, ecu } = parsed;
+    const { buffer8Bit } = file;
+    loadedBin.value = file;
+    clearReference();
     workingBytes.value = buffer8Bit.slice();
+    afmAddress.value = parsed.afmAddress;
     history.value = [];
     future.value = [];
-    ecuNumber.value = findPartNumber(buffer8Bit);
+    ecuNumber.value = ecu;
     checksumCurrent.value = getChecksum(buffer8Bit);
     checksumNew.value = calcChecksum8Bit(buffer8Bit);
     addresses.value = found;
 
-    const all = extractMaps(bytes, found);
-    all.push(...findRevLimiter(buffer8Bit));
-    all.push(...findAFMMaps(buffer8Bit));
-    const table = findPointerTables(bytes)[0];
-    originalUsage = table ? attachMapUsage(all, bytes, table) : null;
+    originalUsage = parsed.usage;
     comparison.value = null;
     coding.value = originalUsage ? transmissionCoding(buffer8Bit) : null;
-    all.push(...findIdleOverrides(buffer8Bit));
     maps.value = all;
     openedMaps.value = [];
     mapGroups.value.forEach((group) => {
@@ -172,7 +263,7 @@ export const useMainStore = defineStore("main", () => {
     }
     checksumNew.value = calcChecksum8Bit(bytes);
   };
-  const previewEdit = (request: TableEdit) => {
+  const planTransaction = (request: TableEdit) => {
     const map = maps.value.find(
       (map) => map.dataAddress === request.dataAddress
     );
@@ -219,40 +310,111 @@ export const useMainStore = defineStore("main", () => {
       preview.changes.some(({ after }) => after === 0)
     )
       throw new Error("Combined maps require strictly increasing breakpoints.");
+    return preview;
+  };
+  const previewEdit = (request: TableEdit) => {
+    const preview = planTransaction(request);
+    validateTransaction(preview);
+    return preview;
+  };
+  const validateTransaction = (preview: Transaction) => {
+    if (!loadedBin.value) throw new Error("Open a ROM first.");
     const candidate = workingBytes.value.slice();
     preview.changes.forEach(({ address, after }) => {
       candidate[address] = after;
     });
     validateEditedRom(loadedBin.value.buffer8Bit, candidate, maps.value);
-    return preview;
+    return candidate;
   };
-  const commit = (preview: EditPreview) => {
+  const commit = (preview: Transaction) => {
     if (!preview.changes.length) return;
-    const bytes = workingBytes.value.slice();
-    preview.changes.forEach(({ address, after }) => {
-      bytes[address] = after;
-    });
+    const bytes = validateTransaction(preview);
     history.value = [...history.value, preview];
     future.value = [];
     refresh(bytes);
   };
-  const applyEdit = (request: TableEdit) => commit(previewEdit(request));
   const switchTransmission = () => {
     prepareComparison();
-    if (!comparison.value || !loadedBin.value)
+    if (!comparison.value)
       throw new Error("Transmission comparison unavailable.");
     const changes = transmissionChanges(workingBytes.value);
-    const storedValue = changes[0].after;
-    const candidate = workingBytes.value.slice();
-    changes.forEach(({ address, after }) => {
-      candidate[address] = after;
-    });
-    validateEditedRom(loadedBin.value.buffer8Bit, candidate, maps.value);
+    // commit validates the edited ROM before applying it.
     commit({
       changes,
-      storedValue,
-      label: transmissionName(storedValue) + " transmission",
+      label: transmissionName(changes[0].after) + " transmission",
     });
+  };
+  const applyEdit = (request: TableEdit) => {
+    commit(planTransaction(request));
+  };
+  const planRangeEdit = (request: RangeEdit) => {
+    const map = maps.value.find(
+      (map) => map.dataAddress === request.dataAddress
+    );
+    if (!map) throw new Error("Select a map from the loaded ROM.");
+    const pair = request.combined
+      ? pairs.value.find(
+          ({ low, high }) =>
+            low.dataAddress === map.dataAddress ||
+            high.dataAddress === map.dataAddress
+        )
+      : undefined;
+    if (request.combined && !pair)
+      throw new Error("These maps no longer share a grid.");
+    const grid = gridRows(map, pair);
+    const cells =
+      request.scope === "row"
+        ? grid[request.index]?.cells
+        : request.scope === "column"
+        ? grid.flatMap(({ cells }) =>
+            cells[request.index] ? [cells[request.index]] : []
+          )
+        : grid.flatMap(({ cells }) => cells);
+    if (!cells?.length) throw new Error("Select a row or column in the table.");
+    const indices = new Map<EcuMap, Set<number>>();
+    for (const target of cells.flat()) {
+      for (const { map, index } of target.linked
+        ? [target, target.linked]
+        : [target]) {
+        const selection = indices.get(map) ?? new Set<number>();
+        selection.add(index);
+        indices.set(map, selection);
+      }
+    }
+    const results = Array.from(indices, ([map, selection]) =>
+      previewValues(workingBytes.value, map, [...selection], request)
+    );
+    const values = results.flatMap(({ stored }) => stored);
+    return {
+      label: `${pair ? pair.name + " LOW + HIGH" : map.name} / ${
+        request.scope
+      }`,
+      changes: results.flatMap(({ changes }) => changes),
+      count: values.length,
+      min: Math.min(...values),
+      max: Math.max(...values),
+      rounded: results.some(({ rounded }) => rounded),
+    };
+  };
+  const previewRangeEdit = (request: RangeEdit) => {
+    const preview = planRangeEdit(request);
+    validateTransaction(preview);
+    return preview;
+  };
+  const applyRangeEdit = (request: RangeEdit) => commit(planRangeEdit(request));
+  const copyTable = (address: number, includeAxes = false) => {
+    const comparison = comparisons.value.get(address);
+    if (!comparison) throw new Error("Select a compatible reference table.");
+    const { source, changes, axesDiffer, sameShape } = comparison;
+    if (!sameShape)
+      throw new Error(
+        "Tables with different dimensions can only be compared in a plot."
+      );
+    if (axesDiffer && !includeAxes)
+      throw new Error("The breakpoints differ. Copy the axes with the table.");
+    if (source.values.some((value) => !Number.isFinite(value)))
+      throw new Error("The reference contains a non-finite value.");
+    commit({ changes, label: "Copy " + source.name });
   };
   const undo = () => {
     const edit = history.value.at(-1);
@@ -327,6 +489,13 @@ export const useMainStore = defineStore("main", () => {
     comparison,
     prepareComparison,
     switchTransmission,
+    workingAfmCurve,
+    reference,
+    loadReference,
+    clearReference,
+    selectReference,
+    comparisons,
+    copyTable,
     pairs,
     closeTabs,
     changes,
@@ -334,6 +503,8 @@ export const useMainStore = defineStore("main", () => {
     canRedo,
     previewEdit,
     applyEdit,
+    previewRangeEdit,
+    applyRangeEdit,
     undo,
     redo,
     resetEdits,
