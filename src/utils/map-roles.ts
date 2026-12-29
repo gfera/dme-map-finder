@@ -42,8 +42,19 @@ const AFTER_START =
 const ACCELERATION =
   "When load rises quickly: throttle opening (acceleration enrichment).";
 const TRANSIENT = "While filtering a load change, by throttle and speed.";
+export const idleCondition = (map: EcuMap) => {
+  const slots = new Set(map.usage?.selection.slots.map((s) => s.slot));
+  if (slots.size !== 1 || map.name !== "Idle speed" || !map.interpretation)
+    return;
+  const [slot] = slots;
+  return new Map([
+    [2, "04 = 1, 06 = 0"],
+    [3, "04 = 1, 06 = 1"],
+    [4, "04 = 0, 06 = any"],
+  ]).get(slot);
+};
 const IDLE =
-  "Idle-speed control. One of the target curves is chosen by two input flags, probably drive engaged and A/C.";
+  "Idle target selected by firmware flags 04 and 06. Physical inputs are unverified.";
 const REGULATOR = "Every idle-speed control step.";
 const LAMBDA = "While the closed-loop mixture (lambda) control is calculated.";
 
@@ -413,7 +424,7 @@ const ROLES: MapRole[] = [
 
   // Idle
   {
-    signatures: ["7a 02 30 06 02 7a 03 @ fd 20 04 0c"],
+    signatures: ["7a 04 30 04 07 7a 02 30 06 02 7a 03 @ fd 20 04 0c"],
     name: "Idle speed",
     category: Idle,
     converter: CIdleTarget,
@@ -670,6 +681,9 @@ export const attachRoles = (maps: EcuMap[], bytes: ArrayLike<number>) => {
         .map(hex)
         .join(", ")}. Read from the code; not measured on an engine.`,
     };
+    const condition = idleCondition(map);
+    if (condition)
+      map.interpretation.activation = "Flags " + condition + ". " + IDLE;
   }
   // Axis tables take the name and category of the map they belong to.
   const parents = new Map(

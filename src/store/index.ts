@@ -1,5 +1,14 @@
 import { matchTables, compareTable } from "../utils/rom-comparison";
 import { attachMapUsage } from "../utils/map-usage";
+import type { FirmwareUsage } from "../utils/firmware-usage";
+import { attachRuntimeConditions } from "../utils/map-runtime";
+import {
+  compareTransmission,
+  transmissionChanges,
+  transmissionCoding,
+  transmissionName,
+  type Comparison,
+} from "../utils/transmission";
 import { findMapPairs, gridRows } from "../utils/combined-map";
 import {
   EditRequest,
@@ -48,6 +57,16 @@ export const useMainStore = defineStore("main", () => {
   const loadedBin = shallowRef<LoadedFile | null>(null);
   const loadError = ref("");
   const workingBytes = shallowRef<Uint8Array>(new Uint8Array());
+  const coding = shallowRef<ReturnType<typeof transmissionCoding>>(null);
+  const comparison = shallowRef<Comparison | null>(null);
+  let originalUsage: FirmwareUsage | null = null;
+  const prepareComparison = () => {
+    if (!originalUsage || !loadedBin.value || !coding.value) return;
+    comparison.value ??= compareTransmission(
+      loadedBin.value.buffer8Bit,
+      originalUsage
+    );
+  };
   type Transaction = Pick<EditPreview, "changes" | "label">;
   const history = shallowRef<Transaction[]>([]);
   const future = shallowRef<Transaction[]>([]);
@@ -117,13 +136,14 @@ export const useMainStore = defineStore("main", () => {
     const afm = findAFMMaps(buffer8Bit);
     all.push(...afm);
     const table = findPointerTables(bytes)[0];
-    if (table) attachMapUsage(all, bytes, table);
+    const usage = table ? attachMapUsage(all, bytes, table) : null;
     all.push(...findIdleOverrides(buffer8Bit));
 
     return {
       file,
       found,
       all,
+      usage,
       ecu: findPartNumber(buffer8Bit),
       afmAddress: afm[0]?.dataAddress,
     };
@@ -200,6 +220,9 @@ export const useMainStore = defineStore("main", () => {
     checksumNew.value = calcChecksum8Bit(buffer8Bit);
     addresses.value = found;
 
+    originalUsage = parsed.usage;
+    comparison.value = null;
+    coding.value = originalUsage ? transmissionCoding(buffer8Bit) : null;
     maps.value = all;
     openedMaps.value = [];
     mapGroups.value.forEach((group) => {
@@ -216,6 +239,28 @@ export const useMainStore = defineStore("main", () => {
     mapGroups.value.forEach((group) =>
       group.items.forEach(({ map }) => map.refresh(bytes))
     );
+    if (
+      coding.value &&
+      comparison.value &&
+      bytes[coding.value.recordAddress] !== coding.value.variant
+    ) {
+      const { manual, automatic } = comparison.value;
+      const usage =
+        bytes[coding.value.recordAddress] === manual.coding.variant
+          ? manual
+          : automatic;
+      coding.value = usage.coding;
+      const reactiveMaps = mapGroups.value.flatMap((group) =>
+        group.items.map((item) => item.map)
+      );
+      for (const map of reactiveMaps) {
+        const selection = usage.uses.get(map.address);
+        if (map.usage && selection)
+          map.usage = { coding: usage.coding, selection };
+        map.runtimeUse = undefined;
+      }
+      attachRuntimeConditions(reactiveMaps, bytes);
+    }
     checksumNew.value = calcChecksum8Bit(bytes);
   };
   const planTransaction = (request: TableEdit) => {
@@ -287,6 +332,17 @@ export const useMainStore = defineStore("main", () => {
     history.value = [...history.value, preview];
     future.value = [];
     refresh(bytes);
+  };
+  const switchTransmission = () => {
+    prepareComparison();
+    if (!comparison.value)
+      throw new Error("Transmission comparison unavailable.");
+    const changes = transmissionChanges(workingBytes.value);
+    // commit validates the edited ROM before applying it.
+    commit({
+      changes,
+      label: transmissionName(changes[0].after) + " transmission",
+    });
   };
   const applyEdit = (request: TableEdit) => {
     commit(planTransaction(request));
@@ -429,6 +485,10 @@ export const useMainStore = defineStore("main", () => {
   };
 
   return {
+    coding,
+    comparison,
+    prepareComparison,
+    switchTransmission,
     workingAfmCurve,
     reference,
     loadReference,

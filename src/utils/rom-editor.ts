@@ -8,6 +8,7 @@ import {
 } from "./map-base";
 import { findAFMMaps } from "./afm";
 import { findRevLimiter } from "./rev-limiter";
+import { transmissionChanges } from "./transmission";
 
 export interface ByteChange {
   address: number;
@@ -180,6 +181,17 @@ export const validateEditedRom = (
       for (let i = 0; i < axis.rawValues.length; i++)
         allowed.add(axis.address + 2 + i);
     }
+  }
+  // Only allow an atomic toggle of all three copies in the active record.
+  const checksum = checksumLocation(original);
+  if (
+    candidate
+      .subarray(checksum + 2, checksum + 256)
+      .some((b, i) => b !== original[checksum + 2 + i])
+  ) {
+    const changes = transmissionChanges(original);
+    if (changes.every(({ address, after }) => candidate[address] === after))
+      changes.forEach(({ address }) => allowed.add(address));
   }
   for (let i = 0; i < original.length; i++) {
     if (original[i] !== candidate[i] && !allowed.has(i))

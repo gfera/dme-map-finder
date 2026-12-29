@@ -35,6 +35,7 @@
             title="Stored → calculated"
           >{{ store.checksumCurrent }} → {{ store.checksumNew }}</strong>
         </div>
+        <Transmission @select="$emit('select-address', $event)" />
       </div>
       <div class="edit-actions">
         <button
@@ -153,8 +154,9 @@ import { computed, onMounted, onUnmounted, ref, watch } from "vue";
 import UButton from "@nuxt/ui/components/Button.vue";
 import { useMainStore } from "@/store";
 import { downloadFile } from "@/utils/download";
+import Transmission from "./Transmission.vue";
 defineProps<{ libraryHidden: boolean }>();
-defineEmits<{ "show-library": [] }>();
+defineEmits<{ "show-library": []; "select-address": [address: number] }>();
 const store = useMainStore();
 const review = ref(false);
 const different = computed(

@@ -13,6 +13,7 @@
       <RomEdits
         :library-hidden="libraryHidden"
         @show-library="libraryHidden = false"
+        @select-address="selectAddress"
       />
       <div
         v-if="store.openedMaps.length"
