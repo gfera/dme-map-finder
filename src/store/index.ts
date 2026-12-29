@@ -32,7 +32,7 @@ import {
   isSupportedSize,
 } from "../utils/map-base";
 import { findRevLimiter } from "../utils/rev-limiter";
-import { afmCurve, findAFMMaps } from "../utils/afm";
+import { afmIssue, afmCurve, findAFMMaps } from "../utils/afm";
 import { findIdleOverrides } from "../utils/idle-overrides";
 
 interface LoadedFile {
@@ -106,6 +106,11 @@ export const useMainStore = defineStore("main", () => {
 
   const fileName = computed(() => loadedBin.value?.name ?? "");
   const afmAddress = shallowRef<number>();
+  const afmWarning = computed(() =>
+    afmAddress.value === undefined
+      ? ""
+      : afmIssue(workingBytes.value, afmAddress.value)
+  );
   const workingAfmCurve = computed(() =>
     afmAddress.value === undefined
       ? undefined
@@ -328,7 +333,12 @@ export const useMainStore = defineStore("main", () => {
     preview.changes.forEach(({ address, after }) => {
       candidate[address] = after;
     });
-    validateEditedRom(loadedBin.value.buffer8Bit, candidate, maps.value);
+    validateEditedRom(
+      loadedBin.value.buffer8Bit,
+      candidate,
+      maps.value,
+      "draft"
+    );
     return candidate;
   };
   const commit = (preview: Transaction) => {
@@ -496,6 +506,7 @@ export const useMainStore = defineStore("main", () => {
     prepareComparison,
     switchTransmission,
     workingAfmCurve,
+    afmWarning,
     reference,
     loadReference,
     clearReference,

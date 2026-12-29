@@ -124,22 +124,42 @@ describe("ROM comparison", () => {
     expect(store.changes).toHaveLength(0);
   });
 
-  it("rejects a partial AFM transfer that breaks the combined curve without clearing redo", () => {
+  it("permits partial AFM copies but only exports a complete curve", () => {
     const store = useMainStore();
     store.loadFile(file());
-    store.applyEdit({
-      dataAddress: address,
-      index: 0,
-      value: 48,
-      format: "raw",
-    });
-    store.undo();
     store.loadReference(file("m43b18_661.bin"));
-    const scale = store.maps.find((map) => map.name === "AFM Scale Factor")!;
-    expect(store.comparisons.get(scale.dataAddress)?.dataCount).toBe(8);
-    expect(() => store.copyTable(scale.dataAddress)).toThrow(/AFM curve/);
-    expect(store.changes).toHaveLength(0);
-    expect(store.canRedo).toBe(true);
-    expect(store.canUndo).toBe(false);
+    store.copyTable(0x4720);
+    expect(store.afmWarning).toContain("ADC");
+    expect(() => store.exportRom()).toThrow(/AFM curve/);
+    store.undo();
+    expect(store.afmWarning).toBe("");
+    store.redo();
+    expect(store.afmWarning).toContain("ADC");
+    store.copyTable(0x4728);
+    store.copyTable(0x4730);
+    expect(store.afmWarning).toBe("");
+    const curve = store.workingAfmCurve;
+    store.loadFile({ name: "edited.bin", buffer: store.exportRom() });
+    expect(store.workingAfmCurve).toEqual(curve);
   });
+
+  it.each([0x4720, 0x4728, 0x4730])(
+    "stages individual AFM edits at %i",
+    (dataAddress) => {
+      const store = useMainStore();
+      store.loadFile(file());
+      const request = {
+        dataAddress,
+        index: 0,
+        value: 1,
+        format: "raw" as const,
+      };
+      expect(store.previewEdit(request).changes).toHaveLength(1);
+      store.applyEdit(request);
+      expect(store.afmWarning).toBeTruthy();
+      expect(() => store.exportRom()).toThrow(/AFM curve/);
+      store.resetEdits();
+      expect(store.afmWarning).toBe("");
+    }
+  );
 });

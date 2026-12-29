@@ -76,15 +76,22 @@
         </UButton>
         <UButton
           size="xs"
-          :disabled="!store.changes.length || saving"
+          :disabled="!store.changes.length || saving || !!store.afmWarning"
           @click="save"
         >
           Save ROM as…
         </UButton>
       </div>
     </div>
+    <p
+      v-if="store.afmWarning"
+      class="pair-warning"
+      role="alert"
+    >
+      AFM draft · {{ store.afmWarning }} Finish editing the linked tables or undo before saving.
+    </p>
     <form
-      v-if="downloadName !== null"
+      v-if="downloadName !== null && !store.afmWarning"
       class="edit-actions"
       @submit.prevent="download"
     >
