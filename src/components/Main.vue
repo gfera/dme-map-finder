@@ -86,8 +86,8 @@
           <div class="empty-features">
             <span>01 / Discover maps</span><span>02 / Inspect values</span><span>03 / Edit & save ROM</span>
           </div>
-          <small>Your ROM stays on this device. The original file is never
-            modified.</small>
+          <small>Your ROM stays on this device. The original file is only
+            replaced if you choose it when saving.</small>
         </section>
       </div>
       <footer

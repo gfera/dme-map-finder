@@ -109,10 +109,12 @@ comunes. Si los bytes difieren, se muestran dos botones independientes. Los delt
 editan desde la tabla individual. Si los ejes dejan de coincidir, desaparece la opción.
 No se agregan mapas virtuales al inventario ni a la exportación XDF.
 
-`RomEdits.vue` reúne los datos de la ROM, checksum, diferencias, historial y descarga. El contador
+`RomEdits.vue` reúne los datos de la ROM, checksum, diferencias, historial y guardado. El contador
 de bytes modificados despliega la lista de cambios. `Header.vue` pide descartar explícitamente
-las ediciones antes de abrir otra ROM; `beforeunload` protege la sesión con cambios. Descargar no
-borra la historia ni cambia el archivo base de comparación.
+las ediciones antes de abrir otra ROM; `beforeunload` protege la sesión con cambios. Guardar no
+borra la historia ni cambia el archivo base de comparación. Se usa `showSaveFilePicker` si existe; si
+no, se pide el nombre y se descarga. El diálogo nativo puede vaciar el archivo elegido antes de
+devolverlo, así que no se puede rechazar una elección después: hay que escribirla.
 
 ### Comparación local
 

@@ -76,13 +76,41 @@
         </UButton>
         <UButton
           size="xs"
-          :disabled="!store.changes.length"
+          :disabled="!store.changes.length || saving"
           @click="save"
         >
-          Save ROM copy
+          Save ROM as…
         </UButton>
       </div>
     </div>
+    <form
+      v-if="downloadName !== null"
+      class="edit-actions"
+      @submit.prevent="download"
+    >
+      <label for="rom-file-name">File name</label>
+      <input
+        id="rom-file-name"
+        v-model="downloadName"
+        class="file-name-input"
+        required
+      >
+      <UButton
+        size="xs"
+        type="submit"
+      >
+        Download
+      </UButton>
+      <UButton
+        size="xs"
+        color="neutral"
+        variant="ghost"
+        @click="downloadName = null"
+      >
+        Cancel
+      </UButton>
+      <span>The folder is set by your browser's download settings.</span>
+    </form>
     <div
       v-if="store.reference"
       class="reference-strip"
@@ -143,7 +171,7 @@
           {{ change.before }} → {{ change.after }}</span>
       </div>
       <p>
-        Saving downloads a new file and writes the two checksum bytes at
+        The saved file gets the two checksum bytes written at
         {{ store.loadedBin.buffer.byteLength === 65536 ? "0xff00" : "0x1f00" }}.
       </p>
     </div>
@@ -153,7 +181,11 @@
 import { computed, onMounted, onUnmounted, ref, watch } from "vue";
 import UButton from "@nuxt/ui/components/Button.vue";
 import { useMainStore } from "@/store";
-import { downloadFile } from "@/utils/download";
+import {
+  downloadFile,
+  getSaveFilePicker,
+  saveBinaryAs,
+} from "@/utils/download";
 import Transmission from "./Transmission.vue";
 defineProps<{ libraryHidden: boolean }>();
 defineEmits<{ "show-library": []; "select-address": [address: number] }>();
@@ -166,12 +198,16 @@ const different = computed(
 );
 const message = ref("");
 const confirmReset = ref(false);
+const saving = ref(false);
+/** Name being typed where the browser has no save dialog. */
+const downloadName = ref<string | null>(null);
 watch(
   () => store.loadedBin,
   () => {
     message.value = "";
     review.value = false;
     confirmReset.value = false;
+    downloadName.value = null;
   }
 );
 watch(
@@ -179,17 +215,43 @@ watch(
   () => {
     if (!store.changes.length) review.value = false;
     confirmReset.value = false;
+    if (!store.changes.length) downloadName.value = null;
     message.value = "";
   }
 );
-const save = () => {
+const suggestedName = () =>
+  store.fileName.replace(/\.bin$/i, "") + "-modified.bin";
+const fail = (error: unknown) => {
+  message.value =
+    error instanceof Error ? error.message : "ROM export failed.";
+};
+const save = async () => {
+  message.value = "";
+  const picker = getSaveFilePicker();
+  if (!picker) {
+    downloadName.value = suggestedName();
+    return;
+  }
+  saving.value = true;
   try {
-    const name = store.fileName.replace(/\.bin$/i, "") + "-modified.bin";
+    const name = await saveBinaryAs(picker, suggestedName(), store.exportRom());
+    if (name) message.value = `Saved ${name}. Current edits remain available for review and undo.`;
+  } catch (error) {
+    fail(error);
+  } finally {
+    saving.value = false;
+  }
+};
+const download = () => {
+  const typed = downloadName.value?.trim();
+  if (!typed) return;
+  const name = /\.bin$/i.test(typed) ? typed : typed + ".bin";
+  try {
     downloadFile(name, store.exportRom(), "application/octet-stream");
+    downloadName.value = null;
     message.value = `Download requested: ${name}. Current edits remain available for review and undo.`;
   } catch (error) {
-    message.value =
-      error instanceof Error ? error.message : "ROM export failed.";
+    fail(error);
   }
 };
 const beforeUnload = (event: BeforeUnloadEvent) => {

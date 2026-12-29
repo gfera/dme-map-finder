@@ -4,7 +4,7 @@ SPA sin backend (Vue 3, Vite, Pinia, Nuxt UI 4, Tailwind 4). **El runtime y gest
 centralita Bosch Motronic 1.x de BMW (motores M42/M43), localiza sus tablas de calibración
 ("mapas"), las clasifica (avance, inyección, ralentí, AFM, corte de RPM), las muestra y exporta una
 definición XDF para TunerPro. Permite editar una copia en memoria y descargar una ROM nueva con checksum
-actualizado; nunca sobrescribe el archivo original.
+actualizado; sólo reemplaza el original si el usuario lo elige en el diálogo de guardado.
 
 Producción: <https://gfera.github.io/dme-map-finder/> (GitHub Pages).
 
