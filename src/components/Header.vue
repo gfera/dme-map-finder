@@ -15,7 +15,7 @@
         type="file"
         accept=".bin"
         aria-label="Select ROM file"
-        @change="openFile"
+        @change="openFile($event)"
       >
       <UButton
         color="neutral"
@@ -25,6 +25,24 @@
       >
         Open ROM
       </UButton>
+      <template v-if="store.loadedBin">
+        <input
+          ref="referenceInput"
+          type="file"
+          class="sr-only"
+          accept=".bin"
+          aria-label="Select comparison ROM"
+          @change="openFile($event, true)"
+        >
+        <UButton
+          color="neutral"
+          variant="outline"
+          :disabled="loading"
+          @click="referenceInput?.click()"
+        >
+          {{ store.reference ? "Replace comparison" : "Compare ROM" }}
+        </UButton>
+      </template>
       <XDF />
     </div>
   </header>
@@ -64,6 +82,7 @@ import UButton from "@nuxt/ui/components/Button.vue";
 import XDF from "./xdf/Main.vue";
 import { useMainStore } from "@/store";
 const store = useMainStore();
+const referenceInput = ref<HTMLInputElement>();
 const fileInput = ref<HTMLInputElement>();
 const loading = ref(false);
 const error = ref("");
@@ -72,7 +91,7 @@ const loadPending = () => {
   if (pendingFile.value) store.loadFile(pendingFile.value);
   pendingFile.value = null;
 };
-const openFile = async (event: Event) => {
+const openFile = async (event: Event, compare = false) => {
   const input = event.target as HTMLInputElement;
   const file = input.files?.[0];
   if (!file) return;
@@ -80,7 +99,9 @@ const openFile = async (event: Event) => {
   error.value = "";
   try {
     const payload = { name: file.name, buffer: await file.arrayBuffer() };
-    if (store.changes.length) pendingFile.value = payload;
+    pendingFile.value = null;
+    if (compare) store.loadReference(payload);
+    else if (store.changes.length) pendingFile.value = payload;
     else store.loadFile(payload);
   } catch {
     error.value = "This file could not be read. Please try opening it again.";

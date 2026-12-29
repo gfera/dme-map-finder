@@ -109,9 +109,26 @@ comunes. Si los bytes difieren, se muestran dos botones independientes. Los delt
 editan desde la tabla individual. Si los ejes dejan de coincidir, desaparece la opción.
 No se agregan mapas virtuales al inventario ni a la exportación XDF.
 
-`RomEdits.vue` muestra diferencias, historial y descarga. `Header.vue` pide descartar explícitamente
+`RomEdits.vue` reúne los datos de la ROM, checksum, diferencias, historial y descarga. El contador
+de bytes modificados despliega la lista de cambios. `Header.vue` pide descartar explícitamente
 las ediciones antes de abrir otra ROM; `beforeunload` protege la sesión con cambios. Descargar no
 borra la historia ni cambia el archivo base de comparación.
+
+### Comparación local
+
+`loadReference` usa el mismo análisis que `loadFile`, sin tocar la ROM de trabajo ni el historial.
+`utils/rom-comparison.ts` busca candidatas por nombre, categoría, dimensiones, descriptores y
+ecuaciones. Si coinciden ECU, tamaño y lista de punteros, elige la misma `dataAddress` entre
+las candidatas. Entre layouts distintos sólo asigna automáticamente coincidencias únicas en ambas
+ROMs con categoría conocida. El usuario puede seleccionar una candidata por dirección. La coincidencia
+estructural no demuestra que dos calibraciones sean intercambiables.
+
+`comparisons` compara los bytes actuales y los deltas de cada tabla física con la referencia.
+Los conteos incluyen tablas de ejes, por lo que un cambio puede afectar varias tablas.
+Si difieren los ejes, se compara por posición, sin interpolación. La copia de una celda usa el
+editor con previsualización. La de una tabla exige incluir los ejes si difieren y valida el
+conjunto en una transacción. La vista LOW + HIGH remite a cada tabla física para copiar.
+Abrir otra ROM principal con éxito descarta la referencia. Retirarla deja intactas las copias.
 
 `firmware-usage.ts` / `i8051.ts` recuperan caminos de selectores compatibles con codificación
 almacenada y alternativas de otras listas; `map-usage.ts` conecta el resultado al store sin filtrar
@@ -136,7 +153,7 @@ Un solo store, `useMainStore`.
   no sube archivos. Reinicia el input para poder abrir el mismo archivo otra vez. Muestra errores de lectura y validación.
 - `Aside.vue`: búsqueda por nombre/dirección y filtro por categoría. Emite el `AsideMap` original del store.
   Ambos filtros se reinician al cargar otra ROM.
-- `Main.vue`: resumen de ROM, estado de checksum y pestañas cerrables. Guarda sólo la dirección activa;
+- `Main.vue`: biblioteca ocultable y pestañas cerrables. Guarda sólo la dirección activa;
   abrir un mapa ya abierto enfoca su pestaña. Cerrar busca el objeto original por identidad.
   Cada pestaña ofrece `UContextMenu`: cerrar todas, a la derecha o a la izquierda según el orden visual.
   `store.closeTabs` conserva los objetos originales, sincroniza `item.opened` y no afecta ediciones.
@@ -144,6 +161,8 @@ Un solo store, `useMainStore`.
 - `Map.vue`: tabla por columnas, encabezados fijos, heatmap opcional y botones Converted/Raw explícitos.
   Los ejes siempre muestran valores convertidos. Las etiquetas de pantalla completan metadatos heredados
   de ignition (°BTDC), RPM (rpm) y AFR, sin cambiar las ecuaciones ni los metadatos XDF.
+- `MapChart.vue`: curvas SVG 2D por fila y superficie 3D giratoria para dos ejes. Conserva las dos
+  filas del límite LOW/HIGH. En 2D superpone la referencia sólo si coinciden los ejes.
 - En pantallas de hasta 700px la biblioteca se apila sobre el inspector; la tabla conserva scroll horizontal.
 
 ## Exportación XDF

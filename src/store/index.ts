@@ -1,3 +1,4 @@
+import { matchTables, compareTable } from "../utils/rom-comparison";
 import { attachMapUsage } from "../utils/map-usage";
 import { findMapPairs } from "../utils/combined-map";
 import {
@@ -40,8 +41,9 @@ export const useMainStore = defineStore("main", () => {
   const loadedBin = shallowRef<LoadedFile | null>(null);
   const loadError = ref("");
   const workingBytes = shallowRef<Uint8Array>(new Uint8Array());
-  const history = shallowRef<EditPreview[]>([]);
-  const future = shallowRef<EditPreview[]>([]);
+  type Transaction = Pick<EditPreview, "changes" | "label">;
+  const history = shallowRef<Transaction[]>([]);
+  const future = shallowRef<Transaction[]>([]);
   const changes = computed(() => {
     const original = loadedBin.value?.buffer8Bit;
     return original
@@ -73,8 +75,8 @@ export const useMainStore = defineStore("main", () => {
 
   const fileName = computed(() => loadedBin.value?.name ?? "");
 
-  /** Reads a ROM. On failure the previous ROM stays loaded and `loadError` says why. */
-  const loadFile = (payload: { name: string; buffer: ArrayBuffer }) => {
+  type FileInput = Pick<LoadedFile, "name" | "buffer">;
+  const parseFile = (payload: FileInput) => {
     const size = payload.buffer.byteLength;
     if (!isSupportedSize(size)) {
       loadError.value = `${payload.name}: unsupported size (${size} bytes). Expected a 32 KB or 64 KB ROM.`;
@@ -91,26 +93,87 @@ export const useMainStore = defineStore("main", () => {
     }
 
     loadError.value = "";
-    loadedBin.value = Object.freeze({
+    const file = Object.freeze({
       buffer,
       buffer8Bit,
       bytes,
       name: payload.name,
     });
-    workingBytes.value = buffer8Bit.slice();
-    history.value = [];
-    future.value = [];
-    ecuNumber.value = findPartNumber(buffer8Bit);
-    checksumCurrent.value = getChecksum(buffer8Bit);
-    checksumNew.value = calcChecksum8Bit(buffer8Bit);
-    addresses.value = found;
-
     const all = extractMaps(bytes, found);
     all.push(...findRevLimiter(buffer8Bit));
     all.push(...findAFMMaps(buffer8Bit));
     const table = findPointerTables(bytes)[0];
     if (table) attachMapUsage(all, bytes, table);
     all.push(...findIdleOverrides(buffer8Bit));
+
+    return { file, found, all, ecu: findPartNumber(buffer8Bit) };
+  };
+
+  const reference = shallowRef<{
+    name: string;
+    ecu: string;
+    matches: ReturnType<typeof matchTables>;
+  } | null>(null);
+  const clearReference = () => {
+    reference.value = null;
+    loadError.value = "";
+  };
+  const loadReference = (payload: FileInput) => {
+    if (!loadedBin.value) return false;
+    const parsed = parseFile(payload);
+    if (!parsed) return false;
+    const sameLayout =
+      !!parsed.ecu &&
+      parsed.ecu === ecuNumber.value &&
+      parsed.file.buffer.byteLength === loadedBin.value.buffer.byteLength &&
+      parsed.found.join() === addresses.value.join();
+    reference.value = {
+      name: payload.name,
+      ecu: parsed.ecu,
+      matches: matchTables(maps.value, parsed.all, sameLayout),
+    };
+    return true;
+  };
+  const selectReference = (address: number, sourceAddress: number) => {
+    const current = reference.value;
+    const match = current?.matches.get(address);
+    const selected = match?.candidates.find(
+      (m) => m.dataAddress === sourceAddress
+    );
+    if (!current || !match || !selected) return;
+    const matches = new Map(current.matches);
+    matches.set(address, { ...match, selected });
+    reference.value = { ...current, matches };
+  };
+  const comparisons = computed(() => {
+    const result = new Map<number, ReturnType<typeof compareTable>>();
+    const matches = reference.value?.matches;
+    if (matches) {
+      for (const group of mapGroups.value)
+        for (const { map } of group.items) {
+          const source = matches.get(map.dataAddress)?.selected;
+          if (source) result.set(map.dataAddress, compareTable(map, source));
+        }
+    }
+    return result;
+  });
+
+  /** A failed load leaves both ROMs and the edit history intact. */
+  const loadFile = (payload: FileInput) => {
+    const parsed = parseFile(payload);
+    if (!parsed) return false;
+    const { file, found, all, ecu } = parsed;
+    const { buffer8Bit } = file;
+    loadedBin.value = file;
+    clearReference();
+    workingBytes.value = buffer8Bit.slice();
+    history.value = [];
+    future.value = [];
+    ecuNumber.value = ecu;
+    checksumCurrent.value = getChecksum(buffer8Bit);
+    checksumNew.value = calcChecksum8Bit(buffer8Bit);
+    addresses.value = found;
+
     maps.value = all;
     openedMaps.value = [];
     mapGroups.value.forEach((group) => {
@@ -129,7 +192,7 @@ export const useMainStore = defineStore("main", () => {
     );
     checksumNew.value = calcChecksum8Bit(bytes);
   };
-  const previewEdit = (request: TableEdit) => {
+  const planTransaction = (request: TableEdit) => {
     const map = maps.value.find(
       (map) => map.dataAddress === request.dataAddress
     );
@@ -176,23 +239,41 @@ export const useMainStore = defineStore("main", () => {
       preview.changes.some(({ after }) => after === 0)
     )
       throw new Error("Combined maps require strictly increasing breakpoints.");
+    return preview;
+  };
+  const previewEdit = (request: TableEdit) => {
+    const preview = planTransaction(request);
+    validateTransaction(preview);
+    return preview;
+  };
+  const validateTransaction = (preview: Transaction) => {
+    if (!loadedBin.value) throw new Error("Open a ROM first.");
     const candidate = workingBytes.value.slice();
     preview.changes.forEach(({ address, after }) => {
       candidate[address] = after;
     });
     validateEditedRom(loadedBin.value.buffer8Bit, candidate, maps.value);
-    return preview;
+    return candidate;
   };
-  const applyEdit = (request: TableEdit) => {
-    const preview = previewEdit(request);
+  const commit = (preview: Transaction) => {
     if (!preview.changes.length) return;
-    const bytes = workingBytes.value.slice();
-    preview.changes.forEach(({ address, after }) => {
-      bytes[address] = after;
-    });
+    const bytes = validateTransaction(preview);
     history.value = [...history.value, preview];
     future.value = [];
     refresh(bytes);
+  };
+  const applyEdit = (request: TableEdit) => {
+    commit(planTransaction(request));
+  };
+  const copyTable = (address: number, includeAxes = false) => {
+    const comparison = comparisons.value.get(address);
+    if (!comparison) throw new Error("Select a compatible reference table.");
+    const { source, changes, axesDiffer } = comparison;
+    if (axesDiffer && !includeAxes)
+      throw new Error("The breakpoints differ. Copy the axes with the table.");
+    if (source.values.some((value) => !Number.isFinite(value)))
+      throw new Error("The reference contains a non-finite value.");
+    commit({ changes, label: "Copy " + source.name });
   };
   const undo = () => {
     const edit = history.value.at(-1);
@@ -263,6 +344,12 @@ export const useMainStore = defineStore("main", () => {
   };
 
   return {
+    reference,
+    loadReference,
+    clearReference,
+    selectReference,
+    comparisons,
+    copyTable,
     pairs,
     closeTabs,
     changes,

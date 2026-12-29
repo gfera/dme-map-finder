@@ -9,10 +9,12 @@ definition (`.xdf`). The original file is never overwritten and ROM data stays i
 
 - Filter calibration data, axis breakpoints, temperature-related tables, firmware-linked purposes,
   or unknown output units. Each table explains its purpose, activation evidence, and uncertainty.
-- Inspect **Map selection** to see recovered coding paths, selector references, and alternative
+- Open **Map details** to see recovered coding paths, selector references, and alternative
   tables. For compatible Bertone code, local load/state conditions are also shown. Static selection
   analysis does not establish that a table is currently running.
 - Right-click an open map tab to close all tabs, tabs to its right, or tabs to its left.
+- Use **Hide library** to expand the workspace. **2D** plots a curve for the selected row.
+  Tables with two axes also offer **3D**. Drag the surface or use the rotation slider.
 - Use **Combined views** for ignition or injection, or toggle **LOW + HIGH** on a compatible
   source map. Matching cells at the shared load and shared breakpoints update both tables in one
   undo step. Highlighted cells with different LOW and HIGH values let you edit each separately.
@@ -22,7 +24,21 @@ definition (`.xdf`). The original file is never overwritten and ROM data stays i
 - Review byte changes, undo/redo, and **Save ROM copy**. The download includes an updated checksum.
   Edits live in memory; save before closing. Opening another ROM asks before discarding edits.
 
-Maps marked *Firmware-linked* are named after the code that uses them; the rest remain estimates from
+## Compare two ROMs
+
+1. Open the ROM you want to edit, then use **Compare ROM** to load a read-only reference.
+   Filter the library by **Different from reference** or **Unmatched tables**.
+2. Open a physical table. If several reference tables fit, choose the address and coding branch.
+   Matching checks the name, category, dimensions, descriptors and conversion scales.
+   These checks cannot establish that two calibrations are interchangeable.
+3. Blue numbers under changed values show the reference. When axes differ, cells are paired
+   by row and column. Check the coordinates before copying. The 2D curves overlay only when
+   the axes match. Otherwise use **Plot** to switch between ROMs.
+4. Click a cell, choose **Copy reference**, review the preview and click **Apply value**.
+   To replace the whole table, confirm **Copy table** or **Copy table + axes**.
+   Each copy is one undo step. Click the changed byte count to review edits before saving.
+
+Maps marked *Firmware-linked* are named after the code that uses them. The rest remain estimates from
 their shape and values. Nothing has been measured on an engine.
 The two 32 KB RPM records are not a confirmed cut/restart pair. The 64 KB checksum rule is supported
 by one available sample. See [the research notes](docs/agents/investigacion-semantica.md).

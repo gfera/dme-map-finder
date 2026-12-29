@@ -2,24 +2,34 @@
   <article class="map-detail">
     <div class="map-heading">
       <div>
-        <div class="map-breadcrumb">
-          CALIBRATION <span>/</span>
-          {{ pair ? "COMBINED VIEW" : map.isAxis ? "AXIS TABLE" : "MAP TABLE" }}
-        </div>
         <h1>{{ pair ? pair.name + " · LOW + HIGH" : map.name }}</h1>
         <p>
           <template v-if="!pair">
             <span class="mono">{{ map.dataAddressString }}</span><span>·</span>
           </template>
-          {{ cols }} × {{ rows }} cells<span>·</span>{{ valueUnit }}
+          {{ cols }} × {{ rows }}<span>·</span>{{ showRaw ? "Raw bytes" : valueUnit }}
         </p>
       </div>
-      <UBadge
-        color="neutral"
-        variant="outline"
-      >
-        {{ pair && !pair.active ? "Other coding branch" : info.confidence }}
-      </UBadge>
+      <div class="edit-actions">
+        <UBadge
+          size="xs"
+          color="neutral"
+          variant="outline"
+        >
+          {{ pair && !pair.active ? "Other coding branch" : info.confidence }}
+        </UBadge>
+        <UButton
+          v-if="!pair"
+          size="xs"
+          color="neutral"
+          variant="outline"
+          :aria-expanded="showDetails"
+          aria-controls="map-interpretation-details"
+          @click="showDetails = !showDetails"
+        >
+          {{ showDetails ? "Hide details ▴" : "Map details ▾" }}
+        </UButton>
+      </div>
     </div>
     <section
       v-if="pair"
@@ -30,7 +40,7 @@
         <UButton
           v-for="bank in (['low', 'high'] as const)"
           :key="bank"
-          size="sm"
+          size="xs"
           color="neutral"
           variant="outline"
           @click="$emit('select-address', pair[bank].dataAddress)"
@@ -49,7 +59,8 @@
       </p>
     </section>
     <section
-      v-else
+      v-else-if="showDetails"
+      id="map-interpretation-details"
       class="map-interpretation"
       aria-label="Map interpretation"
     >
@@ -57,8 +68,6 @@
       <p><strong>When it takes effect:</strong> {{ info.activation }}</p>
       <p><strong>Output units:</strong> {{ info.unit }}</p>
       <div
-        v-show="showDetails"
-        id="map-interpretation-details"
         class="map-interpretation-details"
       >
         <p v-if="info.temperatures.length">
@@ -123,28 +132,39 @@
           <p>{{ info.evidence }}</p>
         </details>
       </div>
-      <UButton
-        class="map-interpretation-toggle"
-        size="xs"
-        color="neutral"
-        variant="outline"
-        :aria-expanded="showDetails"
-        aria-controls="map-interpretation-details"
-        @click="showDetails = !showDetails"
-      >
-        {{ showDetails ? "View less" : "View more" }}
-      </UButton>
+      <p>Table address <span class="mono">{{ map.addressString }}</span> · XDF data address <span class="mono">{{ map.dataAddressString }}</span></p>
     </section>
+    <MapComparison
+      v-if="store.reference"
+      :address="map.dataAddress"
+      :combined="!!pair"
+      :table-view="view === 'Table'"
+    />
     <div class="grid-toolbar">
-      <div>
-        <strong>Table values</strong><span>{{
-          showRaw ? "Raw bytes · 0–255" : `Converted · ${valueUnit}`
-        }}</span>
+      <div
+        class="value-switch"
+        aria-label="Visualization"
+      >
+        <UButton
+          v-for="mode in modes"
+          :key="mode"
+          size="xs"
+          :color="view === mode ? 'primary' : 'neutral'"
+          :variant="view === mode ? 'solid' : 'ghost'"
+          :aria-pressed="view === mode"
+          @click="view = mode"
+        >
+          {{ mode }}
+        </UButton>
+      </div>
+      <div class="axis-caption">
+        <span>X · {{ map.xAxis.label || "Index" }} {{ map.xAxis.descriptor?.unit }}</span>
+        <span v-if="rows > 1">Y · {{ map.yAxis.label }} {{ map.yAxis.descriptor?.unit }}</span>
       </div>
       <div class="grid-controls">
         <UButton
           v-if="canCombine"
-          size="sm"
+          size="xs"
           :variant="pair ? 'solid' : 'outline'"
           :aria-pressed="!!pair"
           @click="$emit('combine')"
@@ -152,7 +172,8 @@
           LOW + HIGH
         </UButton>
         <UButton
-          size="sm"
+          v-if="view === 'Table'"
+          size="xs"
           color="neutral"
           :variant="heatmap ? 'soft' : 'ghost'"
           :aria-pressed="heatmap"
@@ -165,7 +186,7 @@
           aria-label="Value format"
         >
           <UButton
-            size="sm"
+            size="xs"
             :color="!showRaw ? 'primary' : 'neutral'"
             :variant="!showRaw ? 'solid' : 'ghost'"
             :aria-pressed="!showRaw"
@@ -174,7 +195,7 @@
           >
             Converted
           </UButton><UButton
-            size="sm"
+            size="xs"
             :color="showRaw ? 'primary' : 'neutral'"
             :variant="showRaw ? 'solid' : 'ghost'"
             :aria-pressed="showRaw"
@@ -185,12 +206,17 @@
         </div>
       </div>
     </div>
-    <div class="axis-caption">
-      <span>X / {{ map.xAxis.label || "Index" }}
-        {{ map.xAxis.descriptor?.unit }}</span><span>Y / {{ map.yAxis.label || "Single row" }}
-        {{ map.yAxis.descriptor?.unit }}</span>
-    </div>
+    <MapChart
+      v-if="view !== 'Table'"
+      :mode="view"
+      :map="map"
+      :pair="pair"
+      :raw="showRaw"
+      :reference="comparison?.source"
+      :axes-differ="comparison?.axesDiffer"
+    />
     <div
+      v-else
       class="table-scroll"
       tabindex="0"
       aria-label="Calibration values, scroll to see all cells"
@@ -230,6 +256,10 @@
                 @click="startEdit(rpmTarget(col - 1), 'x')"
               >
                 {{ map.xAxis.values[col - 1] }}
+                <small
+                  v-if="axisDifference('xAxis', col - 1)"
+                  class="reference-value"
+                >{{ comparison?.source.xAxis.values[col - 1] }}</small>
               </button>
               <template v-else>
                 {{ map.xAxis.values[col - 1] }}
@@ -252,6 +282,10 @@
               >
                 <small v-if="line.bank">{{ line.bank }}</small>
                 {{ line.load }}
+                <small
+                  v-if="axisDifference('yAxis', row)"
+                  class="reference-value"
+                >{{ comparison?.source.yAxis.values[row] }}</small>
               </button>
               <template v-else>
                 {{ line.load ?? "—" }}
@@ -267,12 +301,18 @@
                 v-for="target in cell"
                 :key="target.map.dataAddress"
                 class="cell-button"
-                :class="{ 'cell-edited': isEdited(target) }"
+                :class="{ 'cell-edited': isEdited(target), editing: editing?.target === target && !editing.axis }"
                 :aria-label="`Edit row ${row + 1}, column ${col + 1}: ${getValue(target)} ${bankName(target)}`"
                 @click="startEdit(target)"
               >
                 <small v-if="cell.length > 1">{{ bankName(target) }}</small>
                 {{ getValue(target) }}
+                <small
+                  v-if="referenceValue(target.index) !== undefined"
+                  class="reference-value"
+                >
+                  {{ referenceValue(target.index) }}
+                </small>
               </button>
             </td>
           </tr>
@@ -292,6 +332,21 @@
         <template v-if="editing.axis === 'y' && editing.target.linked">
           · Moving this breakpoint leaves the firmware switch threshold unchanged.
         </template>
+      </p>
+      <UButton
+        v-if="copyValue"
+        size="xs"
+        color="neutral"
+        variant="outline"
+        @click="useReference"
+      >
+        Copy reference · {{ copyValue.label }}
+      </UButton>
+      <p
+        v-if="copyValue && comparison?.axesDiffer && !editing.axis"
+        class="pair-warning"
+      >
+        Copy by position · Reference {{ coordinates(comparison.source, editing.target.index) }} → Working {{ coordinates(map, editing.target.index) }}. Breakpoints stay unchanged.
       </p>
       <label for="edit-format">Format</label>
       <select
@@ -326,7 +381,7 @@
       >
       <p v-if="preview.result">
         Stored value: <strong>{{ preview.result.storedValue }}</strong> ·
-        {{ preview.result.changes.length }} byte changes{{
+        {{ preview.result.changes.length }} byte {{ preview.result.changes.length === 1 ? "change" : "changes" }}{{
           Number(editValue) !== preview.result.storedValue
             ? " · Rounded to the nearest representable value"
             : ""
@@ -367,35 +422,19 @@
     </p>
     <div class="grid-legend">
       <span>{{ rows * cols + conflicts }} values <span class="footer-divider">/</span>
-        {{ showRaw ? "Raw bytes" : valueUnit }}</span><span
-        v-if="heatmap"
+        {{ showRaw ? "Raw bytes" : valueUnit }}</span>
+      <span v-if="view === 'Table'">Click a value or breakpoint to edit</span>
+      <span
+        v-if="heatmap && view === 'Table'"
         class="heat-scale"
       >{{ range.min }}<i />{{ range.max }}</span>
-    </div>
-    <div
-      v-if="!pair"
-      class="map-notes"
-    >
-      <div>
-        <span class="eyebrow">DATA ADDRESS</span><strong class="mono">{{ map.dataAddressString }}</strong>
-        <p>Location used by the XDF definition.</p>
-      </div>
-      <div>
-        <span class="eyebrow">TABLE ADDRESS</span><strong class="mono">0x{{ map.address.toString(16).padStart(4, "0") }}</strong>
-        <p>Start of the map structure in the ROM.</p>
-      </div>
-      <div>
-        <span class="eyebrow">EDIT VALUES</span><strong>Click a cell or breakpoint</strong>
-        <p>
-          Apply, review the changed bytes, then save a ROM copy. Labels and
-          units may remain estimates.
-        </p>
-      </div>
     </div>
   </article>
 </template>
 <script setup lang="ts">
 import { computed, ref, shallowRef, nextTick, watch } from "vue";
+import MapChart from "./MapChart.vue";
+import MapComparison from "./MapComparison.vue";
 import UButton from "@nuxt/ui/components/Button.vue";
 import UBadge from "@nuxt/ui/components/Badge.vue";
 import { useMainStore } from "@/store";
@@ -424,6 +463,32 @@ const canCombine = computed(() =>
 const grid = computed(() => gridRows(props.map, props.pair));
 const rows = computed(() => grid.value.length);
 const cols = computed(() => props.map.xAxis.count);
+type View = "Table" | "2D" | "3D";
+const modes = computed<View[]>(() =>
+  cols.value < 2
+    ? ["Table"]
+    : rows.value > 1
+    ? ["Table", "2D", "3D"]
+    : ["Table", "2D"]
+);
+const view = ref<View>("Table");
+const comparison = computed(() =>
+  props.pair ? undefined : store.comparisons.get(props.map.dataAddress)
+);
+const axisDifference = (axis: "xAxis" | "yAxis", index: number) => {
+  const source = comparison.value?.source[axis];
+  const current = props.map[axis];
+  return source && source.values[index] !== current.values[index];
+};
+const referenceValue = (index: number) => {
+  const source = comparison.value?.source;
+  if (!source) return;
+  if (
+    source.rawValues[index] !== props.map.rawValues[index] ||
+    (!showRaw.value && source.values[index] !== props.map.values[index])
+  )
+    return getValue({ map: source, index });
+};
 const conflicts = computed(() =>
   grid.value.reduce(
     (n, line) => n + line.cells.filter((cell) => cell.length > 1).length,
@@ -449,6 +514,39 @@ const editing = shallowRef<{
   axis?: EditRequest["axis"];
   format: EditRequest["format"];
 } | null>(null);
+const coordinates = (map: EcuMap, index: number) => {
+  const x = map.xAxis.values[Math.floor(index / map.yAxis.count)];
+  const y = map.yAxis.values[index % map.yAxis.count];
+  return y === undefined ? `X ${x}` : `X ${x}, Y ${y}`;
+};
+const copyValue = computed(() => {
+  if (!editing.value || !comparison.value) return undefined;
+  const {
+    axis,
+    target: { index },
+    format,
+  } = editing.value;
+  const key = axis === "x" ? "xAxis" : "yAxis";
+  const source = axis ? comparison.value.source[key] : comparison.value.source;
+  const target = axis ? props.map[key] : props.map;
+  // A delta is not an absolute breakpoint. Respect the selected axis edit mode.
+  if ((axis || props.map.isAxis) && format === "converted") {
+    const value = source.values[index];
+    return target.values[index] === value
+      ? undefined
+      : { value, label: "breakpoint " + value, raw: false };
+  }
+  const value = source.rawValues[index];
+  return target.rawValues[index] === value
+    ? undefined
+    : { value, label: "raw " + value, raw: true };
+});
+const useReference = () => {
+  const copy = copyValue.value;
+  if (!copy) return;
+  if (copy.raw) changeFormat("raw");
+  editValue.value = copy.value;
+};
 const editValue = ref<string | number>("");
 const editMessage = ref("");
 const editingAxis = computed(() => {
@@ -510,7 +608,7 @@ const startEdit = async (target: GridTarget, axis?: EditRequest["axis"]) => {
 };
 // Undo or reset can turn a shared cell into two independent targets.
 watch(
-  [() => store.changes, () => !!props.pair],
+  [() => store.changes, () => !!props.pair, () => store.reference, view],
   () => {
     editing.value = null;
     editMessage.value = "";
