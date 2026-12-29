@@ -2,7 +2,7 @@
   <div class="line-plot">
     <svg
       viewBox="0 0 800 320"
-      role="img"
+      :role="editable ? 'group' : 'img'"
       :aria-label="label"
       @pointermove="inspect"
     >
@@ -55,8 +55,16 @@
           :key="index"
           :cx="px(index)"
           :cy="py(value)"
-          r="3"
+          :r="editablePoints?.[index] ? 5 : 3"
           fill="#0d786b"
+          :class="{ 'editable-point': editablePoints?.[index] }"
+          :role="editablePoints?.[index] ? 'button' : undefined"
+          :tabindex="editablePoints?.[index] ? 0 : undefined"
+          :aria-label="editablePoints?.[index] ? `Edit ${axisLabel} ${x[index]}, value ${value}` : undefined"
+          @focus="hovered = index"
+          @click="editPoint(index)"
+          @keydown.enter.prevent="editPoint(index)"
+          @keydown.space.prevent="editPoint(index)"
         />
       </g>
       <line
@@ -83,7 +91,7 @@
           {{ pointLabel }} · {{ sampleValue(values[selected]) }}
           <span v-if="reference"> · Reference {{ sampleValue(reference[selected]) }}</span>
         </template>
-        <template v-else>Hover over the plot to inspect values</template>
+        <template v-else>{{ editable ? "Select a point to edit its value" : "Hover over the plot to inspect values" }}</template>
       </output>
     </div>
   </div>
@@ -99,7 +107,13 @@ const props = defineProps<{
   values: number[];
   reference?: number[];
   sampleControl?: boolean;
+  editablePoints?: boolean[];
 }>();
+const emit = defineEmits<{ "edit-point": [index: number] }>();
+const editable = computed(() => props.editablePoints?.some(Boolean));
+const editPoint = (index: number) => {
+  if (props.editablePoints?.[index]) emit("edit-point", index);
+};
 const selection = ref(0);
 const hovered = ref<number>();
 const selected = computed(() => {
@@ -165,6 +179,13 @@ line { stroke: #dce7e8; }
 polyline { stroke: #0d786b; stroke-width: 2.5; fill: none; }
 .reference { stroke: #bc580f; stroke-dasharray: 6 5; }
 .cursor { stroke: #647783; stroke-dasharray: 3 4; pointer-events: none; }
+.editable-point { cursor: pointer; stroke: transparent; stroke-width: 12; }
+.editable-point:hover, .editable-point:focus-visible {
+  outline: none;
+  paint-order: stroke;
+  stroke: #bdece3;
+  stroke-width: 6;
+}
 .chart-tools, label { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 .chart-tools { padding: 7px 12px; font-size: 12px; color: #174b43; }
 input { accent-color: #0d786b; }

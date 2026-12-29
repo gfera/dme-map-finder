@@ -34,6 +34,7 @@
           </select>
         </label>
         <span v-else-if="map.yAxis.count > 1">{{ map.yAxis.label }} {{ active.label }}</span>
+        <span v-if="reference && !editablePoints.some(Boolean)">Choose Working ROM to edit its points</span>
       </template>
       <template v-else>
         <label>Rotation <input
@@ -68,6 +69,8 @@
       :reference="overlay ? referenceValues : undefined"
       :label="map.name + ' by ' + axisLabel"
       :axis-label="axisLabel"
+      :editable-points="editablePoints"
+      @edit-point="selectPoint"
     />
     <svg
       v-else
@@ -151,15 +154,20 @@ const props = defineProps<{
   reference?: EcuMap;
   raw: boolean;
 }>();
+const emit = defineEmits<{
+  "edit-point": [row: number, col: number, highBank: boolean];
+  "clear-edit": [];
+}>();
 const angle = ref(32);
 const row = ref(0);
 const pointLabel = ref("");
 const plot = ref<"both" | "working" | "reference">("both");
+const workingGrid = computed(() => plotGrid(props.map, props.raw));
 const aligned = computed(
   () =>
     props.reference &&
     alignPlots(
-      plotGrid(props.map, props.raw),
+      workingGrid.value,
       plotGrid(props.reference, props.raw)
     )
 );
@@ -225,6 +233,30 @@ const referenceRows = computed(() =>
 );
 const rowIndex = computed(() => Math.min(row.value, series.value.length - 1));
 const active = computed(() => series.value[rowIndex.value]);
+// An overlaid sample maps to a stored cell only at an original X/Y intersection.
+// Identical axes retain their original indices, including repeated breakpoints.
+const workingRow = computed(() => {
+  if (plot.value === "reference") return -1;
+  const original = workingGrid.value.y;
+  return overlay.value && aligned.value?.y !== original
+    ? original.indexOf(active.value.load)
+    : rowIndex.value;
+});
+const workingColumns = computed(() => {
+  const original = workingGrid.value.x;
+  return x.value.map((value, col) =>
+    overlay.value && x.value !== original ? original.indexOf(value) : col
+  );
+});
+const editablePoints = computed(() =>
+  workingColumns.value.map((col) => workingRow.value >= 0 && col >= 0)
+);
+const selectPoint = (point: number) => {
+  if (!editablePoints.value[point]) return;
+  const row = workingRow.value;
+  const highBank = !!props.pair && row >= props.pair.low.yAxis.count;
+  emit("edit-point", highBank ? row - 1 : row, workingColumns.value[point], highBank);
+};
 const referenceValues = computed(
   () => referenceRows.value[rowIndex.value]?.values
 );
@@ -234,6 +266,7 @@ watch([() => props.pair, () => props.reference, plot], () => {
 watch([series, row, referenceRows, angle], () => {
   pointLabel.value = "";
 });
+watch([rowIndex, plot], () => emit("clear-edit"));
 const format = (value: number) => Number(value.toPrecision(6));
 const data = computed(() =>
   [...series.value, ...referenceRows.value].flatMap((line) => line.values)

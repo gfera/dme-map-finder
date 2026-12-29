@@ -229,6 +229,8 @@
       :pair="pair"
       :raw="showRaw"
       :reference="comparison?.source"
+      @edit-point="editPlotPoint"
+      @clear-edit="editing = null"
     />
     <div
       v-else
@@ -705,6 +707,13 @@ const startEdit = async (
   await nextTick();
   editor.value?.scrollIntoView({ block: "nearest" });
   editor.value?.querySelector("input")?.select();
+};
+const editPlotPoint = (row: number, col: number, highBank: boolean) => {
+  const cell = grid.value[row]?.cells[col];
+  // Shared equal values have one linked target. A split cell edits the
+  // specific bank shown in the plot.
+  const target = highBank && cell?.length === 2 ? cell[1] : cell?.[0];
+  if (target) void startEdit(target, undefined, { row, col });
 };
 // Undo or reset can turn a shared cell into two independent targets.
 watch(
