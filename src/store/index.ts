@@ -1,4 +1,13 @@
 import { attachMapUsage } from "../utils/map-usage";
+import type { FirmwareUsage } from "../utils/firmware-usage";
+import { attachRuntimeConditions } from "../utils/map-runtime";
+import {
+  compareTransmission,
+  transmissionChanges,
+  transmissionCoding,
+  transmissionName,
+  type Comparison,
+} from "../utils/transmission";
 import { findMapPairs } from "../utils/combined-map";
 import {
   EditRequest,
@@ -40,6 +49,16 @@ export const useMainStore = defineStore("main", () => {
   const loadedBin = shallowRef<LoadedFile | null>(null);
   const loadError = ref("");
   const workingBytes = shallowRef<Uint8Array>(new Uint8Array());
+  const coding = shallowRef<ReturnType<typeof transmissionCoding>>(null);
+  const comparison = shallowRef<Comparison | null>(null);
+  let originalUsage: FirmwareUsage | null = null;
+  const prepareComparison = () => {
+    if (!originalUsage || !loadedBin.value || !coding.value) return;
+    comparison.value ??= compareTransmission(
+      loadedBin.value.buffer8Bit,
+      originalUsage
+    );
+  };
   const history = shallowRef<EditPreview[]>([]);
   const future = shallowRef<EditPreview[]>([]);
   const changes = computed(() => {
@@ -109,7 +128,9 @@ export const useMainStore = defineStore("main", () => {
     all.push(...findRevLimiter(buffer8Bit));
     all.push(...findAFMMaps(buffer8Bit));
     const table = findPointerTables(bytes)[0];
-    if (table) attachMapUsage(all, bytes, table);
+    originalUsage = table ? attachMapUsage(all, bytes, table) : null;
+    comparison.value = null;
+    coding.value = originalUsage ? transmissionCoding(buffer8Bit) : null;
     all.push(...findIdleOverrides(buffer8Bit));
     maps.value = all;
     openedMaps.value = [];
@@ -127,6 +148,28 @@ export const useMainStore = defineStore("main", () => {
     mapGroups.value.forEach((group) =>
       group.items.forEach(({ map }) => map.refresh(bytes))
     );
+    if (
+      coding.value &&
+      comparison.value &&
+      bytes[coding.value.recordAddress] !== coding.value.variant
+    ) {
+      const { manual, automatic } = comparison.value;
+      const usage =
+        bytes[coding.value.recordAddress] === manual.coding.variant
+          ? manual
+          : automatic;
+      coding.value = usage.coding;
+      const reactiveMaps = mapGroups.value.flatMap((group) =>
+        group.items.map((item) => item.map)
+      );
+      for (const map of reactiveMaps) {
+        const selection = usage.uses.get(map.address);
+        if (map.usage && selection)
+          map.usage = { coding: usage.coding, selection };
+        map.runtimeUse = undefined;
+      }
+      attachRuntimeConditions(reactiveMaps, bytes);
+    }
     checksumNew.value = calcChecksum8Bit(bytes);
   };
   const previewEdit = (request: TableEdit) => {
@@ -183,8 +226,7 @@ export const useMainStore = defineStore("main", () => {
     validateEditedRom(loadedBin.value.buffer8Bit, candidate, maps.value);
     return preview;
   };
-  const applyEdit = (request: TableEdit) => {
-    const preview = previewEdit(request);
+  const commit = (preview: EditPreview) => {
     if (!preview.changes.length) return;
     const bytes = workingBytes.value.slice();
     preview.changes.forEach(({ address, after }) => {
@@ -193,6 +235,24 @@ export const useMainStore = defineStore("main", () => {
     history.value = [...history.value, preview];
     future.value = [];
     refresh(bytes);
+  };
+  const applyEdit = (request: TableEdit) => commit(previewEdit(request));
+  const switchTransmission = () => {
+    prepareComparison();
+    if (!comparison.value || !loadedBin.value)
+      throw new Error("Transmission comparison unavailable.");
+    const changes = transmissionChanges(workingBytes.value);
+    const storedValue = changes[0].after;
+    const candidate = workingBytes.value.slice();
+    changes.forEach(({ address, after }) => {
+      candidate[address] = after;
+    });
+    validateEditedRom(loadedBin.value.buffer8Bit, candidate, maps.value);
+    commit({
+      changes,
+      storedValue,
+      label: transmissionName(storedValue) + " transmission",
+    });
   };
   const undo = () => {
     const edit = history.value.at(-1);
@@ -263,6 +323,10 @@ export const useMainStore = defineStore("main", () => {
   };
 
   return {
+    coding,
+    comparison,
+    prepareComparison,
+    switchTransmission,
     pairs,
     closeTabs,
     changes,

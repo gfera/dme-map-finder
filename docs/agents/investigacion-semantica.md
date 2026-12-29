@@ -222,8 +222,18 @@ El lector de codificación busca registros de seis bytes con dos ternas redundan
 registro programado antes del blanco y vota cada terna. En Bertone, el lector en `7A8C` usa el área
 CPU `9F48` (archivo `1F48`); el registro vigente empieza en archivo `1F54`: `C0 C0 C0 1E 1E 1E`.
 El código de búsqueda en CPU `88EA` y votación en `898A` se contrastó con esa interpretación.
-Los valores se copian a RAM indirecta `BA` y `BB`. No se les asignan nombres como manual/automático,
-país u octanaje: falta demostrar esos significados.
+Los valores se copian a RAM indirecta `BA` y `BB`. La interpretación de `BA.1` como transmisión
+es una inferencia basada en las variantes BMW M42 E36 manual `801E` y automática `821E`
+([tabla de variantes](https://diagnostdata.com/bmw/z3/e36-facelift-2000-2002/remont/coding-and-programming-overview-all-models/dme-variant-codes/dme-variant-codes/)).
+En Bertone, `7BB0` selecciona la máscara `CF` o `DF` según ese bit. La lectura de `A040`
+en `32E7` aplica XOR `9E` y luego esa máscara. El selector en `6CBD` usa los bits 04 y 06
+para escoger los slots 4, 2 o 3. La correspondencia física con P/N y A/C sigue sin validarse.
+
+`transmission.ts` exige dos ternas consistentes y una firma de selección de máscara conocida.
+Compara las rutas cambiando solo `BA.1` en una copia. Empareja alternativas exclusivas por
+familia y posición cuando la relación es unívoca. En Bertone hay siete pares, algunos con
+datos idénticos. El editor cambia las tres copias del primer byte en una sola operación.
+La exportación recalcula el checksum, cuyo rango excluye el registro en ambas geometrías.
 
 El análisis propaga constantes de R2, RAM 73–76, ACC y R0 y sigue wrappers, helpers y tablas de
 saltos reconocidas. Una pasada explora ambos lados; otra usa la codificación almacenada para

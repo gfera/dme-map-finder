@@ -36,6 +36,7 @@
           </UBadge><small>Stored {{ store.checksumCurrent }} · Calculated
             {{ store.checksumNew }}</small>
         </div>
+        <Transmission @select="selectAddress" />
       </section>
       <RomEdits />
       <div
@@ -133,6 +134,7 @@ import type { AsideMap, EcuMap } from "@/models/map";
 import Map from "./Map.vue";
 import Aside from "./Aside.vue";
 import RomEdits from "./RomEdits.vue";
+import Transmission from "./Transmission.vue";
 const store = useMainStore();
 const activeAddress = ref<number>();
 const combined = ref(new Set<number>());
