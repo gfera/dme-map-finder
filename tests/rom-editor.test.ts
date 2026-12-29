@@ -193,7 +193,7 @@ describe("ROM editing", () => {
       const broken = buffer.slice();
       broken[map.dataAddress] = 0;
       expect(() => validateEditedRom(buffer, broken, all)).toThrow(
-        /AFM curve or RPM/
+        map === afm[0] ? /AFM curve/ : /RPM threshold/
       );
     }
   });

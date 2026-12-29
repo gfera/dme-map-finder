@@ -79,6 +79,12 @@
             <strong>Map selection: {{ info.selectionLabel }}</strong>
           </p>
           <p>{{ info.selection }}</p>
+          <CodingMatrix
+            v-if="map.usage && store.profiles"
+            :usage="map.usage"
+            :alternatives="alternatives"
+            @select="$emit('select-address', $event)"
+          />
           <details v-if="map.usage?.selection.slots.length">
             <summary>Selector references and alternative tables</summary>
             <p>
@@ -494,6 +500,7 @@ import AfmChart from "./AfmChart.vue";
 import MapComparison from "./MapComparison.vue";
 import UButton from "@nuxt/ui/components/Button.vue";
 import UBadge from "@nuxt/ui/components/Badge.vue";
+import CodingMatrix from "./CodingMatrix.vue";
 import { useMainStore } from "@/store";
 import { getMapInfo } from "@/utils/map-info";
 import type { EditRequest } from "@/utils/rom-editor";

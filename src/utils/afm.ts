@@ -25,8 +25,9 @@ export const afmCurve = (bytes: Uint8Array, address: number) =>
  * 32 fine samples. Its reconstructed 256-sample curve must increase smoothly,
  * including across segment boundaries. These are format checks, not flow calibration.
  */
-const isAFMBlock = (buffer: Uint8Array, address: number) => {
-  if (address < 0 || address + 48 > buffer.length) return false;
+export const afmIssue = (buffer: Uint8Array, address: number) => {
+  if (address < 0 || address + 48 > buffer.length)
+    return "Incomplete AFM block.";
   const mantissas = buffer.subarray(address, address + 8);
   const exponents = buffer.subarray(address + 8, address + 16);
   const fine = buffer.subarray(address + 16, address + 48);
@@ -34,18 +35,20 @@ const isAFMBlock = (buffer: Uint8Array, address: number) => {
     mantissas.some((value) => value < 128) ||
     fine.some((value) => value < 128)
   )
-    return false;
+    return "Scale factors and voltage samples must be between 128 and 255.";
   let previous = 0;
   for (let segment = 0; segment < 8; segment++) {
-    for (const sample of fine) {
+    for (const [index, sample] of fine.entries()) {
       const value = afmValue(mantissas[segment], exponents[segment], sample);
       // Fixtures have ~1.8% steps. 10% allows rounding/tuning, not discontinuities.
       if (previous && (value <= previous || value / previous > 1.1))
-        return false;
+        return `Check ADC ${segment * 32 + index - 1} to ${
+          segment * 32 + index
+        }. AFM output must increase by at most 10% per step.`;
       previous = value;
     }
   }
-  return true;
+  return "";
 };
 
 /** Decode MOV DPTR,#address; RET helpers, then validate their referenced data. */
@@ -56,7 +59,7 @@ export const findAFMBlocks = (buffer: Uint8Array): AFMBlock[] => {
     const address = (buffer[p + 1] << 8) | buffer[p + 2];
     // A helper embedded in the proposed data is not independent evidence.
     if (p < address + 48 && p + 4 > address) continue;
-    if (!isAFMBlock(buffer, address)) continue;
+    if (afmIssue(buffer, address)) continue;
     const existing = blocks.get(address);
     if (existing) existing.references.push(p);
     else blocks.set(address, { address, references: [p] });

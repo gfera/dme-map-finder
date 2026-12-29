@@ -1,6 +1,6 @@
 import { matchTables, compareTable } from "../utils/rom-comparison";
 import { attachMapUsage } from "../utils/map-usage";
-import type { FirmwareUsage } from "../utils/firmware-usage";
+import { bertoneProfiles, type FirmwareUsage } from "../utils/firmware-usage";
 import { attachRuntimeConditions } from "../utils/map-runtime";
 import {
   compareTransmission,
@@ -32,7 +32,7 @@ import {
   isSupportedSize,
 } from "../utils/map-base";
 import { findRevLimiter } from "../utils/rev-limiter";
-import { afmCurve, findAFMMaps } from "../utils/afm";
+import { afmIssue, afmCurve, findAFMMaps } from "../utils/afm";
 import { findIdleOverrides } from "../utils/idle-overrides";
 
 interface LoadedFile {
@@ -59,6 +59,11 @@ export const useMainStore = defineStore("main", () => {
   const workingBytes = shallowRef<Uint8Array>(new Uint8Array());
   const coding = shallowRef<ReturnType<typeof transmissionCoding>>(null);
   const comparison = shallowRef<Comparison | null>(null);
+  const profiles = computed(() =>
+    loadedBin.value && originalUsage
+      ? bertoneProfiles(loadedBin.value.buffer8Bit, originalUsage.coding)
+      : null
+  );
   let originalUsage: FirmwareUsage | null = null;
   const prepareComparison = () => {
     if (!originalUsage || !loadedBin.value || !coding.value) return;
@@ -101,6 +106,11 @@ export const useMainStore = defineStore("main", () => {
 
   const fileName = computed(() => loadedBin.value?.name ?? "");
   const afmAddress = shallowRef<number>();
+  const afmWarning = computed(() =>
+    afmAddress.value === undefined
+      ? ""
+      : afmIssue(workingBytes.value, afmAddress.value)
+  );
   const workingAfmCurve = computed(() =>
     afmAddress.value === undefined
       ? undefined
@@ -323,7 +333,12 @@ export const useMainStore = defineStore("main", () => {
     preview.changes.forEach(({ address, after }) => {
       candidate[address] = after;
     });
-    validateEditedRom(loadedBin.value.buffer8Bit, candidate, maps.value);
+    validateEditedRom(
+      loadedBin.value.buffer8Bit,
+      candidate,
+      maps.value,
+      "draft"
+    );
     return candidate;
   };
   const commit = (preview: Transaction) => {
@@ -486,10 +501,12 @@ export const useMainStore = defineStore("main", () => {
 
   return {
     coding,
+    profiles,
     comparison,
     prepareComparison,
     switchTransmission,
     workingAfmCurve,
+    afmWarning,
     reference,
     loadReference,
     clearReference,
